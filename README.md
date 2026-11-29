@@ -29,3 +29,11 @@ To correct a category, open an archived notification and choose **Change categor
 Classification compares the notification text (app name, title, body, conversation) against every category except **Other** and picks the highest score. When no category reaches 0.50 the result is marked uncertain, filed under **Other**, and the original is kept. For chat notifications, the app's own group-conversation flag decides between **Personal messages** and **Group messages**.
 
 **Settings → Battery** (also in the setup guide) shows whether Soriche and OndolSaem are excluded from battery optimization. Excluding both is recommended so archiving, classification, and cleanup are not delayed in the background. On Galaxy, also add both to **Never sleeping apps**.
+
+## About the name
+
+**소리체 (Soriche)** joins two Korean nouns: **소리** (*sori*, sound — here the chime of a notification) and **체** (*che*, a sieve). Like a kitchen sieve it lets what matters through and holds back the rest: notifications are sorted on the phone, kept, archived and removed, or raised again. Like its sibling apps it is a pair of everyday Korean words that is easy to say in English ("so-ree-che").
+
+## License
+
+[Apache-2.0](LICENSE). Copyright 2026 Taehun Kim. Models keep their own licenses (see OndolSaem).
