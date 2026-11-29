@@ -1,0 +1,234 @@
+package io.github.taehunkim.soriche.ui
+
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.taehunkim.soriche.R
+import io.github.taehunkim.soriche.*
+import io.github.taehunkim.soriche.archive.Snapshot
+import io.github.taehunkim.soriche.rules.*
+import io.github.taehunkim.soriche.settings.Configuration
+import io.github.taehunkim.soriche.settings.objects
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import java.text.DateFormat
+import java.util.Date
+import java.util.UUID
+
+@Composable
+internal fun ArchiveList(app: SoricheApp, config: Configuration, records: List<Snapshot>, select: (String) -> Unit) {
+    var query by remember { mutableStateOf("") }
+    var source by remember { mutableStateOf<String?>(null) }
+    var category by remember { mutableStateOf<String?>(null) }
+    var outcome by remember { mutableStateOf<String?>(null) }
+    val all = stringResource(R.string.all)
+    val apps = remember(records) { records.distinctBy { it.identity }.associate { it.identity to it.appLabel } }
+    val outcomes = remember(records) { records.map { it.result }.distinct().sorted() }
+    val shown = remember(records, query, source, category, outcome) {
+        val term = normalized(query)
+        records.filter {
+            (source == null || source == it.identity) && (category == null || category == it.category) &&
+                (outcome == null || outcome == it.result) && (term.isEmpty() ||
+                (it.fields + it.appLabel + it.app.pkg).any { field -> term in normalized(field) })
+        }
+    }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+        item {
+            Field(R.string.search, query) { query = it }
+            Column {
+                Choice(stringResource(R.string.app), apps[source] ?: all,
+                    listOf(null to all) + apps.entries.map { (id, label) ->
+                        id to stringResource(R.string.cohort, label, AppIdentity.parse(id).profile)
+                    }) { source = it }
+                Choice(stringResource(R.string.category), config.categories.find { it.id == category }?.name ?: all,
+                    listOf(null to all) + config.categories.map { it.id to it.name }) { category = it }
+                Choice(stringResource(R.string.outcome), outcome?.let { outcomeLabel(it) } ?: all,
+                    listOf(null to all) + outcomes.map { it to outcomeLabel(it) }) { outcome = it }
+            }
+        }
+        if (shown.isEmpty()) item { Text(stringResource(R.string.empty)) }
+        items(shown, key = Snapshot::life) { row ->
+            Card(onClick = { select(row.life) }) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("${row.appLabel} · ${date(row.postedAt)}", style = MaterialTheme.typography.labelMedium)
+                    Text(row.title.ifBlank { row.appLabel }, style = MaterialTheme.typography.titleMedium)
+                    val latest = if (row.format == "conversation") JSONArray(row.conversation).objects().lastOrNull() else null
+                    Text(latest?.let { "${it.optString("sender")} · ${it.optString("text")}" } ?: row.body,
+                        maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    if (row.format == "custom") Text(stringResource(R.string.custom), style = MaterialTheme.typography.labelMedium)
+                    Asset(app, row.image, Modifier.fillMaxWidth().heightIn(max = 144.dp), row.title)
+                    Progress(row)
+                    Text(outcomeLabel(row.result), style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ArchiveDetail(app: SoricheApp, config: Configuration, row: Snapshot, close: () -> Unit, mutate: Mutate) {
+    var delete by remember { mutableStateOf(false) }
+    var narrow by remember { mutableStateOf<Rule?>(null) }
+    var actionRefresh by remember { mutableIntStateOf(0) }
+    val observations by app.dao.events(row.life).collectAsStateWithLifecycle(emptyList())
+    val buttons = remember(row.buttons) { JSONArray(row.buttons).objects() }
+    val messages = remember(row.conversation) { JSONArray(row.conversation).objects() }
+    val connected by app.connected.collectAsStateWithLifecycle()
+    val expired = stringResource(R.string.action_expired)
+    val blocked = stringResource(R.string.notification_blocked)
+    val unavailable = stringResource(R.string.app_unavailable)
+    val narrowReason = stringResource(R.string.narrow_rule)
+    Form {
+        TextButton(onClick = close) { Text(stringResource(R.string.back)) }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Asset(app, row.icon, Modifier.size(40.dp), null)
+            Column {
+                Text(stringResource(R.string.cohort, row.appLabel, row.app.profile), style = MaterialTheme.typography.titleMedium)
+                Text(date(row.postedAt))
+                row.channel?.let { Text(it) }
+            }
+        }
+        Text(row.title, style = MaterialTheme.typography.headlineSmall)
+        if (row.body.isNotBlank()) Text(row.body)
+        if (row.format == "custom") Text(stringResource(R.string.custom))
+        Progress(row)
+        Asset(app, row.image, Modifier.fillMaxWidth().heightIn(max = 420.dp), row.title)
+        messages.forEach { message ->
+            ElevatedCard {
+                Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                    Text(listOf(message.optString("sender"), date(message.optLong("time"))).filter { it.isNotBlank() }.joinToString(" · "),
+                        style = MaterialTheme.typography.labelMedium)
+                    Text(message.getString("text"))
+                }
+            }
+        }
+        if (row.assetsIncomplete) Text(stringResource(R.string.asset_missing))
+        Text(outcomeLabel(row.result))
+        if (!row.observedFromPost) Text(stringResource(R.string.observation_gap))
+        row.category?.let { category -> Text(config.categories.find { it.id == category }?.name ?: category) }
+        row.exceptionId?.let { id ->
+            val reason = if (id.startsWith("app:")) row.appLabel else config.keywords.find { "keyword:${it.id}" == id }?.text ?: id
+            Text("${stringResource(R.string.exception)} · $reason")
+        }
+        row.rule?.let {
+            val name = if (it.startsWith("category:")) stringResource(R.string.category)
+            else config.rules.find { rule -> rule.id == it }?.let { rule ->
+                listOfNotNull(rule.app?.key, rule.contains, config.categories.find { c -> c.id == rule.category }?.name)
+                    .joinToString(" · ").ifBlank { stringResource(R.string.all) }
+            } ?: it
+            Text("${stringResource(R.string.rule)} · $name")
+        }
+        row.model?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
+        if (row.feedback) Text(stringResource(R.string.corrected))
+        if (row.result == "REMOVED" && !row.feedback) {
+            Button(onClick = { mutate { app.feedback(row.life) } }) { Text(stringResource(R.string.incorrect)) }
+        }
+        if (row.feedback) TextButton(onClick = {
+            narrow = Rule(UUID.randomUUID().toString(), row.app, row.category, Action.KEEP, false, 0,
+                contains = row.title.take(240).ifBlank { row.body.take(240).ifBlank { null } })
+        }) { Text(stringResource(R.string.narrow_rule)) }
+
+        Heading(R.string.show_actions)
+        val open = stringResource(R.string.open_original)
+        val available = remember(row.revision, connected, actionRefresh) {
+            if (!connected) emptyList() else (0..buttons.size).map { app.actions.get(row.life, row.revision, it) }
+        }
+        (listOf(open) + buttons.map { it.optString("title") }).forEachIndexed { index, label ->
+            if (label.isNotBlank()) OutlinedButton(enabled = available.getOrNull(index) != null, onClick = {
+                mutate { app.opened(row.life) }
+                if (runCatching { checkNotNull(app.actions.get(row.life, row.revision, index)).send() }.isFailure) {
+                    app.actions.forget(row.life)
+                    app.notice.value = expired
+                    actionRefresh++
+                }
+            }) { Text(label) }
+        }
+        if (available.none { it != null }) Text(expired)
+        OutlinedButton(onClick = {
+            mutate { app.opened(row.life) }
+            if (!app.openSource(row.app)) app.notice.value = unavailable
+        }) { Text(stringResource(R.string.open_app)) }
+        OutlinedButton(onClick = { if (!app.reminder(row, true)) app.notice.value = blocked }) {
+            Text(stringResource(R.string.replay))
+        }
+        TextButton(onClick = { delete = true }) { Text(stringResource(R.string.delete)) }
+        observations.forEach { event ->
+            Text("${date(event.at)} · ${stringResource(eventLabel(event.kind))}")
+            event.reason?.let { Text(stringResource(R.string.system_reason, it), style = MaterialTheme.typography.labelSmall) }
+        }
+    }
+    if (delete) Confirm(R.string.archive_delete, { delete = false }) { mutate { app.delete(row.life); close() } }
+    narrow?.let { rule ->
+        RuleEditor(config, rule, { narrow = null }) { saved ->
+            mutate { app.edit(narrowReason) { it.copy(rules = it.rules + saved.copy(action = Action.KEEP)) } }
+        }
+    }
+}
+
+@Composable
+private fun Progress(row: Snapshot) {
+    if (row.indeterminate) {
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+        Text(stringResource(R.string.updating))
+    } else if (row.progress != null && row.progressMax > 0) {
+        LinearProgressIndicator(progress = { (row.progress.toFloat() / row.progressMax).coerceIn(0f, 1f) },
+            modifier = Modifier.fillMaxWidth())
+        Text(stringResource(R.string.progress, row.progress, row.progressMax))
+    }
+}
+
+@Composable
+private fun Asset(app: SoricheApp, id: String?, modifier: Modifier, description: String?) {
+    if (id == null) return
+    val image by produceState<ImageBitmap?>(null, id) {
+        value = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(app.assets.file(id).path)?.asImageBitmap() }
+    }
+    image?.let { Image(it, description, modifier, contentScale = ContentScale.Fit) }
+}
+
+@Composable
+private fun outcomeLabel(result: String): String = when (result) {
+    "OBSERVED_KEEP", "OBSERVED_REMOVE", "OBSERVED_REMIND" ->
+        stringResource(R.string.observed, stringResource(Action.valueOf(result.removePrefix("OBSERVED_")).label))
+    else -> stringResource(when (result) {
+        "ASSET_ERROR" -> R.string.asset_missing
+        "SYSTEM_PROTECTED" -> R.string.system_protected
+        "EXCEPTION" -> R.string.exception
+        "MODEL_UNAVAILABLE" -> R.string.model_unavailable
+        "UNCERTAIN" -> R.string.uncertain
+        "KEPT" -> R.string.kept
+        "REMOVED" -> R.string.removed
+        "REMINDED" -> R.string.reminded
+        "REMINDER_BLOCKED", "REMINDER_REQUESTED" -> R.string.reminder_blocked
+        "REMOVE_REQUESTED" -> R.string.remove_pending
+        "REMOVAL_NOT_CONFIRMED" -> R.string.remove_failed
+        else -> R.string.archived
+    })
+}
+
+private fun eventLabel(kind: String) = when (kind) {
+    "CLICK_REMOVED" -> R.string.event_click
+    "USER_DISMISSED" -> R.string.event_dismiss
+    "USER_DISMISSED_ALL" -> R.string.event_all
+    "SOURCE_CANCELLED" -> R.string.event_source
+    "SELF_DISMISSED" -> R.string.event_self
+    "GROUP_CHANGE" -> R.string.event_group
+    "ARCHIVE_OPENED" -> R.string.event_open
+    "FALSE_POSITIVE" -> R.string.event_feedback
+    else -> R.string.event_other
+}
+
+private fun date(at: Long) = if (at == 0L) "" else DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(at))

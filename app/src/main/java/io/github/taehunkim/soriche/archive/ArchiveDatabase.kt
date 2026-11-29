@@ -1,0 +1,118 @@
+package io.github.taehunkim.soriche.archive
+
+import androidx.room.*
+import io.github.taehunkim.soriche.rules.AppIdentity
+import io.github.taehunkim.soriche.settings.objects
+import kotlinx.coroutines.flow.Flow
+import org.json.JSONArray
+
+@Entity(tableName = "snapshots", indices = [Index("capturedAt"), Index("key")])
+data class Snapshot(
+    @PrimaryKey val life: String,
+    val revision: Long,
+    val key: String,
+    val identity: String,
+    val appLabel: String,
+    val channel: String?,
+    val groupKey: String?,
+    val postedAt: Long,
+    val capturedAt: Long,
+    val title: String,
+    val body: String,
+    val conversation: String,
+    val buttons: String,
+    val format: String,
+    val progress: Int?,
+    val progressMax: Int,
+    val indeterminate: Boolean,
+    val icon: String?,
+    val image: String?,
+    val assetsIncomplete: Boolean,
+    val protected: Boolean,
+    val exceptionId: String?,
+    val settingsVersion: Long,
+    val exceptionVersion: Long,
+    val category: String? = null,
+    val model: String? = null,
+    val rule: String? = null,
+    val result: String = "ARCHIVED",
+    val feedback: Boolean = false,
+    val reminded: Boolean = false,
+    val observedFromPost: Boolean,
+) {
+    val app get() = AppIdentity.parse(identity)
+    val fields get() = listOf(title, body) + JSONArray(conversation).objects().map { it.getString("text") }
+}
+
+@Entity(tableName = "events", foreignKeys = [ForeignKey(
+    entity = Snapshot::class, parentColumns = ["life"], childColumns = ["life"], onDelete = ForeignKey.CASCADE
+)], indices = [Index("life"), Index("at")])
+data class Observation(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val life: String,
+    val revision: Long,
+    val at: Long,
+    val kind: String,
+    val reason: Int? = null,
+)
+
+@Entity(tableName = "configuration")
+data class SettingsRow(@PrimaryKey val id: Int = 0, val document: String)
+
+@Entity(tableName = "versions")
+data class RuleVersion(
+    @PrimaryKey val version: Long, val time: Long, val configuration: String, val reason: String,
+    val affected: Int, val unread: Boolean,
+)
+
+@Entity(tableName = "learning")
+data class LearningRun(
+    @PrimaryKey val id: Int = 0, val cursor: Long = 0, val boundary: Long = 0,
+    val firstCapture: Long = 0, val model: String = "", val status: String = "", val proposal: String = "", val processed: String = "{}",
+)
+
+data class Sample(
+    val life: String, val identity: String, val category: String, val title: String, val body: String,
+    val conversation: String, val model: String, val kind: String, val feedback: Boolean, val id: Long,
+)
+
+@Dao
+interface ArchiveDao {
+    @Query("SELECT * FROM snapshots ORDER BY capturedAt DESC") fun observe(): Flow<List<Snapshot>>
+    @Query("SELECT * FROM snapshots") suspend fun snapshots(): List<Snapshot>
+    @Query("SELECT * FROM snapshots WHERE `key` = :key") suspend fun snapshotsByKey(key: String): List<Snapshot>
+    @Query("SELECT * FROM snapshots WHERE life = :life") suspend fun snapshot(life: String): Snapshot?
+    @Upsert suspend fun put(snapshot: Snapshot)
+    @Query("DELETE FROM snapshots WHERE life = :life") suspend fun delete(life: String)
+    @Query("DELETE FROM snapshots") suspend fun clear()
+    @Query("UPDATE snapshots SET result = 'REMOVAL_NOT_CONFIRMED' WHERE result = 'REMOVE_REQUESTED'") suspend fun failPendingRemovals()
+    @Query("SELECT * FROM snapshots WHERE capturedAt < :cutoff") suspend fun expired(cutoff: Long): List<Snapshot>
+    @Insert suspend fun event(event: Observation)
+    @Query("SELECT * FROM events WHERE life = :life ORDER BY id") fun events(life: String): Flow<List<Observation>>
+    @Query("DELETE FROM events WHERE at < :cutoff") suspend fun pruneEvents(cutoff: Long)
+    @Query("SELECT COALESCE(MAX(id), 0) FROM events") suspend fun lastEvent(): Long
+    @Query("""
+        SELECT s.life, s.identity, s.category, s.title, s.body, s.conversation, s.model, e.kind, s.feedback, e.id
+        FROM events e JOIN snapshots s ON e.life = s.life AND e.revision = s.revision
+        WHERE e.at >= :cutoff AND s.category IS NOT NULL AND s.model IS NOT NULL AND s.observedFromPost = 1
+            AND s.exceptionId IS NULL AND s.protected = 0 AND e.kind IN ('USER_DISMISSED', 'CLICK_REMOVED')
+        ORDER BY e.id
+    """) suspend fun samples(cutoff: Long): List<Sample>
+    @Query("SELECT * FROM configuration WHERE id = 0") suspend fun settings(): SettingsRow?
+    @Query("SELECT * FROM configuration WHERE id = 0") fun observeSettings(): Flow<SettingsRow?>
+    @Upsert suspend fun settings(row: SettingsRow)
+    @Query("SELECT * FROM versions ORDER BY version DESC") fun history(): Flow<List<RuleVersion>>
+    @Query("SELECT * FROM versions WHERE version = :version") suspend fun version(version: Long): RuleVersion?
+    @Insert suspend fun version(version: RuleVersion)
+    @Query("UPDATE versions SET unread = 0 WHERE version = :version") suspend fun markRead(version: Long)
+    @Query("DELETE FROM versions") suspend fun clearHistory()
+    @Query("SELECT * FROM learning WHERE id = 0") suspend fun run(): LearningRun?
+    @Query("SELECT * FROM learning WHERE id = 0") fun observeRun(): Flow<LearningRun?>
+    @Upsert suspend fun run(run: LearningRun)
+}
+
+@Database(entities = [Snapshot::class, Observation::class, SettingsRow::class, RuleVersion::class, LearningRun::class],
+    version = 1, exportSchema = true)
+abstract class ArchiveDatabase : RoomDatabase() {
+    abstract fun dao(): ArchiveDao
+}
