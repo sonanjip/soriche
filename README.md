@@ -12,11 +12,12 @@ Soriche archives notifications from selected Android apps and uses OndolSaem to 
 
 On first launch, Soriche opens a setup guide. You can reopen it in **Settings**. The theme follows Android, and **Settings → Language** lets you follow the system or pick English or Korean. Screenshots and screen recording are available by default. Enabling the optional archive lock blocks both inside Soriche.
 
-1. Install OndolSaem and prepare its decision and chat models. In Soriche Settings, check model readiness to request OndolSaem approval, then open OndolSaem and approve Soriche.
-2. Open **Notification access** in Soriche Settings and enable Soriche in Android. Open **Settings → Managed apps** to choose apps individually or in bulk. When you search, bulk actions apply to the matching apps. The initial selection is empty.
-3. Review the archive and classification results. Edit categories and rules under **Rules**, then enable **Automatic cleanup** when ready. Android controls whether Soriche can post its own alerts.
-4. Open **Settings → Exception keywords** and add a keyword to keep originals and skip AI. Keywords match normalized text in the title, expanded body, and conversation messages. A keyword can cover all managed apps or selected profiles and packages.
-5. If a removed notification should have stayed, open it and select **Wrongly removed**. Soriche immediately pauses the responsible rule. Review the affected scope under **Rules**, or add a more specific keep rule from the archived item.
+1. Download the APK from [Releases](https://github.com/sonanjip/soriche/releases) (Android 10+). It is signed with the same key as the other [sonanjip](https://github.com/sonanjip) apps. A release build cannot be installed over a debug build: uninstall that first.
+2. Install OndolSaem and prepare its decision and chat models. In Soriche Settings, check model readiness to request OndolSaem approval, then open OndolSaem and approve Soriche.
+3. Open **Notification access** in Soriche Settings and enable Soriche in Android. Open **Settings → Managed apps** to choose apps individually or in bulk. When you search, bulk actions apply to the matching apps. The initial selection is empty.
+4. Review the archive and classification results. Edit categories and rules under **Rules**, then enable **Automatic cleanup** when ready. Android controls whether Soriche can post its own alerts.
+5. Open **Settings → Exception keywords** and add a keyword to keep originals and skip AI. Keywords match normalized text in the title, expanded body, and conversation messages. A keyword can cover all managed apps or selected profiles and packages.
+6. If a removed notification should have stayed, open it and select **Wrongly removed**. Soriche immediately pauses the responsible rule. Review the affected scope under **Rules**, or add a more specific keep rule from the archived item.
 
 Archive actions depend on Android's live intents. The archive can still display saved content after a restart. **Notify again** creates a Soriche notification. It cannot change source app read state. Android may redact sensitive content or withhold notifications under device and profile policies.
 

@@ -17,6 +17,10 @@ adb shell am instrument -w -e realListener true io.github.taehunkim.soriche.test
 
 The real listener test posts a synthetic shell notification on an emulator and configures its package from the test process. This exercises the public notification listener path. Use a disposable emulator with no personal data because the tests clear Soriche's development archive. For the device matrix, verify standard, expanded, picture, messaging, progress, grouped, ongoing, and sensitive examples. Record the Android version, source app, archive fidelity, callback reason, and whether an original action survives process restart. Measure cold and warm classification latency, queue pressure, storage use, and idle interruption on hardware.
 
+## Release build
+
+Signing reads `NUNSORI_STORE_FILE`, `NUNSORI_STORE_PASSWORD`, `NUNSORI_KEY_ALIAS`, `NUNSORI_KEY_PASSWORD` (Gradle properties or environment; the same key as OndolSaem and the other sonanjip apps, so OndolSaem trusts Soriche without approval). Without them `:app:assembleRelease` builds an unsigned APK. Build only the app module (`scripts/verify.sh :app:assembleRelease`); the `demo` module is never released. The app version is `versionName`/`versionCode` in `app/build.gradle.kts`.
+
 ## Demo recording
 
 `demo` is a debug-only app that posts sample notifications as two fictional apps (flavors `shop` → 한빛마트 / Hanbit Mart, `chat` → 모아톡 / Moa Talk). It is never part of Soriche's release. Build it with `scripts/verify.sh :demo:assembleShopDebug :demo:assembleChatDebug`, install both APKs, grant `POST_NOTIFICATIONS`, and post with an explicit broadcast:
