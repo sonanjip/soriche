@@ -84,7 +84,7 @@ class PipelineTest {
         block = true
         val life = post()
         withTimeout(5_000) { started.await() }
-        app.edit { it.copy(exceptionApps = mapOf(identity to true)) }
+        app.edit { it.copy(keywords = listOf(Keyword("protected", "alert", setOf(identity)))) }
         release.complete(Unit)
         withTimeout(5_000) { finished.await() }
         val next = post()
@@ -136,12 +136,53 @@ class PipelineTest {
         val before = app.configuration().version
         val learned = Rule("fixture", identity, "ads", Action.REMOVE, true, 0, model = "fake@1")
         app.edit("fixture") { it.copy(rules = listOf(learned)) }
-        app.edit { it.copy(exceptionApps = mapOf(identity to true)) }
+        app.edit { it.copy(keywords = listOf(Keyword("protected", "alert", setOf(identity)))) }
         app.rollback(before)
         val after = app.configuration()
         assertTrue(after.rules.isEmpty())
         assertTrue(learned.scopeKey in after.learningBlocked)
-        assertEquals(true, after.exceptionApps[identity])
+        assertEquals("keyword:protected", after.exception(identity, listOf("alert")))
+    }
+
+    @Test fun editingAnArchiveCategoryDoesNotRunCleanupAndIsReusedForExactRepeats(): Unit = runBlocking {
+        app.edit { it.copy(automatic = false) }
+        val life = post()
+        val original = await(life, "OBSERVED_REMOVE")
+        app.correctCategory(life, original.revision, "personal")
+        val edited = checkNotNull(app.dao.snapshot(life))
+        assertEquals("ads", edited.category)
+        assertEquals("personal", edited.displayCategory)
+        assertEquals(original.result, edited.result)
+        assertEquals(0, execution.get())
+
+        app.edit { config ->
+            config.copy(automatic = true, categories = config.categories.map {
+                if (it.id == "personal") it.copy(action = Action.REMOVE) else it
+            })
+        }
+        val repeat = await(post(), "KEPT_FROM_CORRECTION")
+        assertEquals("personal", repeat.displayCategory)
+        assertNull(repeat.correctedCategory)
+        assertEquals(1, calls.get())
+        assertEquals(0, execution.get())
+
+        app.correctCategory(life, original.revision, null)
+        assertEquals("ads", app.dao.snapshot(life)?.displayCategory)
+        assertNull(app.dao.snapshot(life)?.correctedAt)
+        assertEquals("ads", await(post(), "REMOVED").displayCategory)
+        assertEquals(2, calls.get())
+    }
+
+    @Test fun correctingAnArchiveEntryInvalidatesOutstandingInferenceForIt(): Unit = runBlocking {
+        block = true
+        val life = post()
+        withTimeout(5_000) { started.await() }
+        val row = checkNotNull(app.dao.snapshot(life))
+        app.correctCategory(life, row.revision, "personal")
+        release.complete(Unit)
+        await(post(), "KEPT_FROM_CORRECTION")
+        assertEquals("personal", app.dao.snapshot(life)?.displayCategory)
+        assertEquals(0, execution.get())
     }
 
     @Test fun missingImagePreservesOriginal(): Unit = runBlocking {

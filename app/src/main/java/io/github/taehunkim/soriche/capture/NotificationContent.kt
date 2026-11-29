@@ -1,7 +1,6 @@
 package io.github.taehunkim.soriche.capture
 
 import android.app.Notification
-import android.app.KeyguardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -73,7 +72,7 @@ internal fun readContent(context: Context, sbn: StatusBarNotification): Content 
         Notification.CATEGORY_TRANSPORT, Notification.CATEGORY_ALARM, "sys", "service") ||
         extras.containsKey(Notification.EXTRA_MEDIA_SESSION) ||
         n.visibility == Notification.VISIBILITY_SECRET ||
-        (n.visibility != Notification.VISIBILITY_PUBLIC && context.getSystemService(KeyguardManager::class.java).isDeviceLocked) ||
+        // The listener receives full content while the device is locked; real redaction is caught by looksRedacted.
         fields.all { it.isBlank() } || fields.any { looksRedacted(context, it) }
     return Content(title, body, messages, buttons, format,
         extras.getInt(Notification.EXTRA_PROGRESS).takeIf { max > 0 || indeterminate }, max, indeterminate, image, blocked)

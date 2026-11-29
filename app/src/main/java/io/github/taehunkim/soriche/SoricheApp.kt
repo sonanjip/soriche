@@ -33,13 +33,15 @@ internal val SoricheApp.preferences by preferencesDataStore(name = "interface")
 class SoricheApp : Application() {
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     internal val gate = Mutex()
-    internal val db by lazy { Room.databaseBuilder(this, ArchiveDatabase::class.java, "archive").build() }
+    internal val db by lazy { Room.databaseBuilder(this, ArchiveDatabase::class.java, "archive")
+        .addMigrations(archiveMigration1To2).build() }
     internal val dao get() = db.dao()
     internal val assets by lazy { Assets(this) }
     internal val client by lazy { OndolSaemClient(this) }
     private val hostModels by lazy { OndolModels(client) }
     @Volatile internal var modelOverride: Models? = null
     internal val models: Models get() = modelOverride ?: hostModels
+    internal suspend fun testDecision() = hostModels.testDecision()
     @Volatile internal var policyVersion = -1L
         private set
     @Volatile internal var captureEpoch = 0L
@@ -55,13 +57,9 @@ class SoricheApp : Application() {
     private val posts = Channel<CaptureEvent>(128)
     private val infer = Channel<Inference>(64)
     internal val initial by lazy {
-        Configuration(categories = listOf(
-            Category("ads", getString(R.string.cat_ads), getString(R.string.desc_ads)),
-            Category("groups", getString(R.string.cat_groups), getString(R.string.desc_groups)),
-            Category("personal", getString(R.string.cat_personal), getString(R.string.desc_personal)),
-            Category("utility", getString(R.string.cat_utility), getString(R.string.desc_utility)),
-            Category("other", getString(R.string.cat_other), getString(R.string.desc_other)),
-        ))
+        Configuration(categories = builtInCategories.map { (id, labels) ->
+            Category(id, getString(labels.first), getString(labels.second))
+        })
     }
 
     override fun onCreate() {
@@ -113,7 +111,7 @@ class SoricheApp : Application() {
     ): Configuration {
         val edited = transform(old)
         if (edited == old) return old
-        val exceptionsChanged = edited.exceptionApps != old.exceptionApps || edited.keywords != old.keywords
+        val exceptionsChanged = edited.keywords != old.keywords
         val next = edited.copy(version = old.version + 1,
             exceptionVersion = old.exceptionVersion + if (exceptionsChanged) 1 else 0)
         db.withTransaction {
@@ -171,6 +169,18 @@ class SoricheApp : Application() {
         actions.clear()
         assets.pruneOrphans(emptyList())
         getSystemService(NotificationManager::class.java).cancelAll()
+    }
+
+    internal suspend fun correctCategory(life: String, revision: Long, category: String?) = gate.withLock {
+        val row = dao.snapshot(life)?.takeIf { it.revision == revision } ?: return@withLock
+        if (category != null && configuration().categories.none { it.id == category }) return@withLock
+        if (row.correctedCategory == category || (row.correctedCategory == null && row.category == category)) return@withLock
+        val now = System.currentTimeMillis()
+        db.withTransaction {
+            dao.put(row.copy(correctedCategory = category, correctedAt = now.takeIf { category != null }))
+            dao.event(Observation(life = life, revision = revision, at = now,
+                kind = if (category == null) "CLASSIFICATION_RESTORED" else "CLASSIFICATION_CORRECTED"))
+        }
     }
 
     internal suspend fun feedback(life: String) = gate.withLock {
@@ -236,7 +246,7 @@ class SoricheApp : Application() {
                 missing = true
                 notice.value = getString(R.string.archive_error)
             }
-            val row = Snapshot(
+            val captured = Snapshot(
                 event.stamp.life, event.stamp.revision, sbn.key, app.key, label, n.channelId, sbn.groupKey,
                 sbn.postTime, event.at, content.title, content.body, content.messages.toString(), content.buttons.toString(),
                 content.format, content.progress, content.max, content.indeterminate, icon, image, missing, content.protected,
@@ -248,6 +258,10 @@ class SoricheApp : Application() {
                 },
                 reminded = previous?.reminded == true, observedFromPost = event.stamp.observed,
             )
+            val row = if (previous?.correctedCategory != null && captured.sameClassificationInput(previous)) {
+                captured.copy(category = previous.category, model = previous.model,
+                    correctedCategory = previous.correctedCategory, correctedAt = previous.correctedAt)
+            } else captured
             db.withTransaction {
                 dao.put(row)
                 val run = dao.run() ?: LearningRun()
@@ -256,7 +270,8 @@ class SoricheApp : Application() {
             if (event.driver.epoch() == event.stamp.policyEpoch) actions.put(row.life, row.revision, n.contentIntent, n.actions)
             assets.remove(previous?.icon)
             assets.remove(previous?.image)
-            if (!content.protected && exception == null && !missing && config.categories.isNotEmpty() &&
+            if (!content.protected && exception == null && !missing && row.correctedCategory == null &&
+                config.categories.isNotEmpty() &&
                 !infer.trySend(Inference(event, row, config)).isSuccess) {
                 notice.value = getString(R.string.queue_error)
             }
@@ -271,14 +286,17 @@ class SoricheApp : Application() {
 
     private suspend fun classify(job: Inference) {
         val (event, snapshot, config) = job
-        if (!gate.withLock {
-                val latest = configuration()
-                latest.version == config.version && dao.snapshot(snapshot.life)?.revision == snapshot.revision
-            }) return
-        val classified = try { models.classify(snapshot, config.categories) }
-        catch (_: TimeoutCancellationException) { null }
+        val knownCorrection = gate.withLock {
+            val row = dao.snapshot(snapshot.life) ?: return
+            if (row.revision != snapshot.revision || row.correctedCategory != null ||
+                configuration().version != config.version) return
+            learnedCategory(row, config)
+        }
+        var issue: DecisionIssue? = null
+        val classified = if (knownCorrection != null) null else try { models.classify(snapshot, config.categories) }
+        catch (e: TimeoutCancellationException) { issue = DecisionIssue.from(e); null }
         catch (e: CancellationException) { throw e }
-        catch (_: Exception) { null }
+        catch (e: Exception) { issue = DecisionIssue.from(e); null }
         gate.withLock {
             val row = dao.snapshot(snapshot.life)?.takeIf { it.revision == snapshot.revision } ?: return@withLock
             val latest = configuration()
@@ -288,10 +306,20 @@ class SoricheApp : Application() {
                     exceptionVersion = latest.exceptionVersion, result = if (exception == null) "KEPT" else "EXCEPTION"))
                 return@withLock
             }
+            if (row.correctedCategory != null) return@withLock
+            val corrected = learnedCategory(row, latest)
+            if (corrected != null) {
+                dao.put(row.copy(category = corrected, result = "KEPT_FROM_CORRECTION"))
+                return@withLock
+            }
+            if (knownCorrection != null) {
+                dao.put(row.copy(result = "KEPT"))
+                return@withLock
+            }
             val category = classified?.category
             if (category == null) {
-                dao.put(row.copy(category = config.categories.firstOrNull { it.id == "other" }?.id,
-                    model = null, result = if (classified == null) "MODEL_UNAVAILABLE" else "UNCERTAIN"))
+                dao.put(row.copy(category = config.categories.firstOrNull { it.id == OTHER_CATEGORY }?.id,
+                    model = classified?.model, result = issue?.name ?: "UNCERTAIN"))
                 return@withLock
             }
             val choice = resolve(row.app, category.id, category.action, config.rules, config.paused, row.fields, classified.model)
@@ -325,6 +353,18 @@ class SoricheApp : Application() {
                 Action.KEEP -> Unit
             }
         }
+    }
+
+    // An exact, scoped correction can supply a label for repeated wording. It never authorizes an action.
+    private suspend fun learnedCategory(row: Snapshot, config: Configuration): String? {
+        if (!config.learning || row.protected || row.exceptionId != null ||
+            !config.collecting || row.app !in config.managed || config.exception(row.app, row.fields) != null) return null
+        val cutoff = System.currentTimeMillis() - minOf(30, config.retentionDays) * DAY
+        return dao.classificationCorrections(row.identity, row.channel, cutoff).asSequence()
+            .filter { it.life != row.life && it.capturedAt >= cutoff && row.sameClassificationInput(it) }
+            .mapNotNull { it.correctedCategory }
+            .toSet().singleOrNull()
+            ?.takeIf { id -> config.categories.any { it.id == id } }
     }
 
     internal fun reminder(row: Snapshot, replay: Boolean): Boolean = post(

@@ -100,6 +100,22 @@ class LearningWorkerTest {
         assertEquals("APPLIED", app.dao.run()?.status)
     }
 
+    @Test fun categoryCorrectionsAreContextAndNeverRemovalSamples(): Unit = runBlocking {
+        seed(21)
+        val corrected = checkNotNull(app.dao.snapshot("learn-20"))
+        app.correctCategory(corrected.life, corrected.revision, "personal")
+        worker().runWhenIdle { true }
+
+        assertEquals("SUGGESTED", app.dao.run()?.status)
+        assertTrue(app.configuration().rules.isEmpty())
+        val data = JSONObject(prompt)
+        assertEquals(20, data.getJSONArray("groups").getJSONObject(0).getInt("count"))
+        val example = data.getJSONArray("classificationCorrections").getJSONObject(0)
+        assertEquals("ads", example.getString("originalCategory"))
+        assertEquals("personal", example.getString("correctedCategory"))
+        assertEquals(20, app.dao.samples(System.currentTimeMillis() - DAY).size)
+    }
+
     @Test fun malformedProposalCannotApplyRules(): Unit = runBlocking {
         seed(20)
         answer = """{"tool":"cancel"}"""

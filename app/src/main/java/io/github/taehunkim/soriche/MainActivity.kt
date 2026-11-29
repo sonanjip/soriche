@@ -9,7 +9,12 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.provider.Settings
-import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
+import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.res.painterResource
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,6 +26,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.preferencesOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.taehunkim.ondolsaem.sdk.OndolSaem
 import io.github.taehunkim.soriche.capture.identity
@@ -29,11 +36,17 @@ import io.github.taehunkim.soriche.settings.Configuration
 import io.github.taehunkim.soriche.ui.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.catch
+import java.io.IOException
 import kotlinx.coroutines.launch
 
-private val archiveLock = booleanPreferencesKey("archive_lock")
+internal val archiveLock = booleanPreferencesKey("archive_lock")
 
-class MainActivity : ComponentActivity() {
+private enum class SettingsPage { MAIN, APPS, KEYWORDS }
+
+private val setupComplete = booleanPreferencesKey("setup_complete")
+
+class MainActivity : AppCompatActivity() {
     private val app get() = application as SoricheApp
     private var unlocked by mutableStateOf(false)
     private val keyguard get() = getSystemService(KeyguardManager::class.java)
@@ -44,8 +57,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-        setContent { MaterialTheme { Root() } }
+        enableEdgeToEdge()
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        setContent {
+            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
+                Root()
+            }
+        }
     }
 
     override fun onStop() {
@@ -62,21 +80,39 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Root() {
-        val config by remember {
+        val storedConfig by remember {
             app.dao.observeSettings().map { it?.let { row -> Configuration.read(row.document) } ?: app.initial }
         }.collectAsStateWithLifecycle(app.initial)
-        val locked by remember { app.preferences.data.map { it[archiveLock] ?: false } }
-            .collectAsStateWithLifecycle(true)
+        val config = remember(storedConfig) {
+            storedConfig.copy(categories = storedConfig.categories.map { it.localizedDefaults(this) })
+        }
+        val preferences by remember {
+            app.preferences.data.map<Preferences, Preferences?> { it }.catch { error ->
+                if (error !is IOException) throw error
+                app.notice.value = getString(R.string.save_failed)
+                emit(preferencesOf(archiveLock to true))
+            }
+        }.collectAsStateWithLifecycle(null)
+        val locked = preferences?.let { it[archiveLock] ?: false } ?: true
+        SideEffect {
+            if (locked) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
         val connected by app.connected.collectAsStateWithLifecycle()
         val notice by app.notice.collectAsStateWithLifecycle()
         val allVersions by app.dao.history().collectAsStateWithLifecycle(emptyList())
         val canRead = !locked || unlocked
         val records = if (canRead) app.dao.observe().collectAsStateWithLifecycle(emptyList()).value else emptyList()
-        var tab by remember { mutableIntStateOf(0) }
+        var tab by rememberSaveable { mutableIntStateOf(0) }
+        var settingsPage by rememberSaveable { mutableStateOf(SettingsPage.MAIN) }
+        var reopenSetup by rememberSaveable { mutableStateOf(false) }
         var selected by remember { mutableStateOf<String?>(null) }
         val scope = rememberCoroutineScope()
         val snack = remember { SnackbarHostState() }
-        val tabs = listOf(R.string.archive, R.string.rules, R.string.history, R.string.settings)
+        val tabs = listOf(
+            R.string.archive to R.drawable.ic_tab_archive, R.string.rules to R.drawable.ic_tab_rules,
+            R.string.history to R.drawable.ic_tab_history, R.string.settings to R.drawable.ic_tab_settings,
+        )
         fun mutate(block: suspend () -> Unit) {
             scope.launch {
                 try { block() }
@@ -91,23 +127,64 @@ class MainActivity : ComponentActivity() {
                 app.notice.compareAndSet(it, null)
             }
         }
+        if (preferences == null) {
+            Surface(Modifier.fillMaxSize()) {}
+            return
+        }
+        if (preferences?.get(setupComplete) != true || reopenSetup) {
+            fun finish() {
+                mutate {
+                    app.preferences.edit { it[setupComplete] = true }
+                    reopenSetup = false
+                    tab = 3
+                }
+            }
+            BackHandler { finish() }
+            Scaffold(snackbarHost = { SnackbarHost(snack) }) { padding ->
+                Column(Modifier.padding(padding).padding(horizontal = 16.dp)) {
+                    SetupPanel(app, connected, ::openNotificationAccess, ::allowNotifications,
+                        { open(OndolSaem.approvalIntent()) }, ::mutate, ::finish)
+                }
+            }
+            return
+        }
+        val onSettingsPage = tab == 3 && settingsPage != SettingsPage.MAIN
+        val returnToSettings = { settingsPage = SettingsPage.MAIN }
         BackHandler(selected != null || tab != 0) {
-            if (selected != null) selected = null else tab = 0
+            when {
+                onSettingsPage -> returnToSettings()
+                selected != null -> selected = null
+                else -> tab = 0
+            }
         }
         Scaffold(snackbarHost = { SnackbarHost(snack) }, bottomBar = {
             NavigationBar {
-                tabs.forEachIndexed { i, label ->
+                tabs.forEachIndexed { i, (label, icon) ->
                     val text = stringResource(label)
-                    NavigationBarItem(selected = tab == i, onClick = { tab = i; selected = null },
+                    NavigationBarItem(selected = tab == i, onClick = {
+                        tab = i
+                        selected = null
+                        returnToSettings()
+                    },
                         icon = {
-                            if (i == 2 && allVersions.any { it.unread }) Badge { Text(stringResource(R.string.new_update)) }
-                            else Text(listOf("▤", "☷", "◷", "⚙")[i])
+                            val hasUpdate = i == 2 && allVersions.any { it.unread }
+                            BadgedBox(badge = { if (hasUpdate) Badge() }) {
+                                Icon(painterResource(icon),
+                                    contentDescription = if (hasUpdate) stringResource(R.string.new_update) else null,
+                                    modifier = Modifier.size(26.dp))
+                            }
                         }, label = { Text(text) })
                 }
             }
         }) { padding ->
             Column(Modifier.padding(padding).padding(horizontal = 16.dp)) {
-                Text(stringResource(tabs[tab]), style = MaterialTheme.typography.headlineMedium,
+                val title = when {
+                    !onSettingsPage -> tabs[tab].first
+                    settingsPage == SettingsPage.APPS -> R.string.managed
+                    else -> R.string.exceptions
+                }
+                if (onSettingsPage) TextButton(onClick = returnToSettings) { Text(stringResource(R.string.settings_back)) }
+                Text(stringResource(title), style = MaterialTheme.typography.headlineMedium,
                     modifier = Modifier.padding(vertical = 14.dp))
                 when (tab) {
                     0 -> {
@@ -120,28 +197,39 @@ class MainActivity : ComponentActivity() {
                     }
                     1 -> RulesPanel(app, config, ::mutate)
                     2 -> HistoryPanel(app, allVersions, ::mutate)
-                    else -> SettingsPanel(app, config, records, connected, locked, canRead,
-                        access = { open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
-                        notifications = {
-                            if (Build.VERSION.SDK_INT >= 33 &&
-                                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
-                                !getPreferences(MODE_PRIVATE).getBoolean("asked_notifications", false)) {
-                                getPreferences(MODE_PRIVATE).edit().putBoolean("asked_notifications", true).apply()
-                                notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            } else open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
-                        },
-                        host = { open(OndolSaem.approvalIntent()) },
-                        lock = { enabled ->
-                            when {
-                                enabled && keyguard.isDeviceSecure -> mutate { app.preferences.edit { it[archiveLock] = true } }
-                                enabled -> app.notice.value = getString(R.string.lock_setup)
-                                canRead -> mutate { app.preferences.edit { it[archiveLock] = false } }
-                                else -> unlock()
-                            }
-                        }, mutate = ::mutate)
+                    else -> when (settingsPage) {
+                        SettingsPage.APPS -> ManagedAppsPanel(app, config, ::mutate)
+                        SettingsPage.KEYWORDS -> KeywordPanel(app, config, records, ::mutate)
+                        SettingsPage.MAIN -> SettingsPanel(app, config, connected, locked, canRead,
+                            access = ::openNotificationAccess,
+                            notifications = ::allowNotifications,
+                            setup = { reopenSetup = true },
+                            manageApps = { settingsPage = SettingsPage.APPS },
+                            exceptions = { settingsPage = SettingsPage.KEYWORDS },
+                            host = { open(OndolSaem.approvalIntent()) },
+                            lock = { enabled ->
+                                when {
+                                    enabled && keyguard.isDeviceSecure -> mutate { app.preferences.edit { it[archiveLock] = true } }
+                                    enabled -> app.notice.value = getString(R.string.lock_setup)
+                                    canRead -> mutate { app.preferences.edit { it[archiveLock] = false } }
+                                    else -> unlock()
+                                }
+                            }, mutate = ::mutate)
+                    }
                 }
             }
         }
+    }
+
+    private fun openNotificationAccess() = open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+
+    private fun allowNotifications() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
+            !getPreferences(MODE_PRIVATE).getBoolean("asked_notifications", false)) {
+            getPreferences(MODE_PRIVATE).edit().putBoolean("asked_notifications", true).apply()
+            notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
     }
 
     private fun open(intent: Intent) {

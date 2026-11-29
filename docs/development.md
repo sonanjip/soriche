@@ -20,7 +20,7 @@ The real listener test posts a synthetic shell notification on an emulator and c
 ## Architecture
 
 - `capture` hands notifications to a bounded archive queue and tracks active revisions. A second queue runs decision inference away from callbacks. An observation gap invalidates pending authority. Decision calls time out after 15 seconds, and items older than 45 seconds in the queue stay in the tray.
-- `archive` stores one current snapshot per observed life, plus raw and normalized observations. Version 1 exports its Room schema. Future schema changes require an explicit migration and a migration test. There is no destructive fallback.
+- `archive` stores one current snapshot per observed life, plus raw and normalized observations. Room schemas are exported. The 1 → 2 migration adds optional classification corrections and preserves existing archive entries. Future schema changes require an explicit migration and a migration test. There is no destructive fallback.
 - `rules` normalizes exceptions and resolves actions. The repository serializes settings changes with execution. The listener re-reads the active original before requesting cleanup. Removal stays unconfirmed until Android reports a matching callback.
 - `learning` checks charging and the SDK idle state, persists a batch boundary, and sends bounded examples without tools. It validates the proposal against retained evidence, checks it against protected cases, and applies versioned changes atomically. WorkManager can retry an interrupted batch.
 - `ui` exposes settings, editing, archive actions and feedback, and rule version history.

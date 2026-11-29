@@ -40,7 +40,7 @@ internal fun ArchiveList(app: SoricheApp, config: Configuration, records: List<S
     val shown = remember(records, query, source, category, outcome) {
         val term = normalized(query)
         records.filter {
-            (source == null || source == it.identity) && (category == null || category == it.category) &&
+            (source == null || source == it.identity) && (category == null || category == it.displayCategory) &&
                 (outcome == null || outcome == it.result) && (term.isEmpty() ||
                 (it.fields + it.appLabel + it.app.pkg).any { field -> term in normalized(field) })
         }
@@ -71,7 +71,9 @@ internal fun ArchiveList(app: SoricheApp, config: Configuration, records: List<S
                     if (row.format == "custom") Text(stringResource(R.string.custom), style = MaterialTheme.typography.labelMedium)
                     Asset(app, row.image, Modifier.fillMaxWidth().heightIn(max = 144.dp), row.title)
                     Progress(row)
-                    Text(outcomeLabel(row.result), style = MaterialTheme.typography.labelMedium)
+                    val label = config.categories.find { it.id == row.displayCategory }?.name
+                    Text(listOfNotNull(label, outcomeLabel(row.result)).joinToString(" · "),
+                        style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
@@ -118,7 +120,19 @@ internal fun ArchiveDetail(app: SoricheApp, config: Configuration, row: Snapshot
         if (row.assetsIncomplete) Text(stringResource(R.string.asset_missing))
         Text(outcomeLabel(row.result))
         if (!row.observedFromPost) Text(stringResource(R.string.observation_gap))
-        row.category?.let { category -> Text(config.categories.find { it.id == category }?.name ?: category) }
+        val categoryLabel = config.categories.find { it.id == row.displayCategory }?.name
+            ?: stringResource(R.string.classification_unassigned)
+        Text(stringResource(R.string.classification_label, categoryLabel))
+        if (row.correctedCategory != null) Text(stringResource(R.string.classification_manual))
+        if (config.categories.isNotEmpty()) {
+            Choice(stringResource(R.string.classification_change), categoryLabel,
+                config.categories.map { it.id to it.name }) { id ->
+                if (id != row.displayCategory) mutate { app.correctCategory(row.life, row.revision, id) }
+            }
+        }
+        if (row.correctedCategory != null) TextButton(onClick = {
+            mutate { app.correctCategory(row.life, row.revision, null) }
+        }) { Text(stringResource(R.string.classification_restore)) }
         row.exceptionId?.let { id ->
             val reason = if (id.startsWith("app:")) row.appLabel else config.keywords.find { "keyword:${it.id}" == id }?.text ?: id
             Text("${stringResource(R.string.exception)} · $reason")
@@ -207,15 +221,15 @@ private fun outcomeLabel(result: String): String = when (result) {
         "ASSET_ERROR" -> R.string.asset_missing
         "SYSTEM_PROTECTED" -> R.string.system_protected
         "EXCEPTION" -> R.string.exception
-        "MODEL_UNAVAILABLE" -> R.string.model_unavailable
         "UNCERTAIN" -> R.string.uncertain
         "KEPT" -> R.string.kept
+        "KEPT_FROM_CORRECTION" -> R.string.classification_match_kept
         "REMOVED" -> R.string.removed
         "REMINDED" -> R.string.reminded
         "REMINDER_BLOCKED", "REMINDER_REQUESTED" -> R.string.reminder_blocked
         "REMOVE_REQUESTED" -> R.string.remove_pending
         "REMOVAL_NOT_CONFIRMED" -> R.string.remove_failed
-        else -> R.string.archived
+        else -> DecisionIssue.entries.firstOrNull { it.name == result }?.label ?: R.string.archived
     })
 }
 
@@ -228,6 +242,8 @@ private fun eventLabel(kind: String) = when (kind) {
     "GROUP_CHANGE" -> R.string.event_group
     "ARCHIVE_OPENED" -> R.string.event_open
     "FALSE_POSITIVE" -> R.string.event_feedback
+    "CLASSIFICATION_CORRECTED" -> R.string.event_classification_corrected
+    "CLASSIFICATION_RESTORED" -> R.string.event_classification_restored
     else -> R.string.event_other
 }
 

@@ -12,7 +12,6 @@ data class Configuration(
     val learning: Boolean = true,
     val retentionDays: Int = 7,
     val managed: Set<AppIdentity> = emptySet(),
-    val exceptionApps: Map<AppIdentity, Boolean> = emptyMap(),
     val keywords: List<Keyword> = emptyList(),
     val categories: List<Category> = emptyList(),
     val rules: List<Rule> = emptyList(),
@@ -20,16 +19,13 @@ data class Configuration(
     val learningBlocked: Set<String> = emptySet(),
 ) {
     fun exception(identity: AppIdentity, fields: List<String>): String? =
-        if (exceptionApps[identity] == true) "app:${identity.key}"
-        else keywords.firstOrNull { it.matches(identity, fields) }?.let { "keyword:${it.id}" }
+        keywords.firstOrNull { it.matches(identity, fields) }?.let { "keyword:${it.id}" }
 
     fun json(): String = JSONObject()
         .put("version", version).put("exceptionVersion", exceptionVersion)
         .put("automatic", automatic).put("collecting", collecting).put("learning", learning)
         .put("retention", retentionDays).put("managed", JSONArray(managed.map { it.key }))
-        .put("apps", JSONArray(exceptionApps.map { (app, enabled) ->
-            JSONObject().put("app", app.key).put("enabled", enabled)
-        }))
+        .put("apps", JSONArray())
         .put("keywords", JSONArray(keywords.map { kw ->
             JSONObject().put("id", kw.id).put("text", kw.text).put("normalized", kw.value)
                 .put("enabled", kw.enabled).put("scope", kw.apps?.let { JSONArray(it.map(AppIdentity::key)) })
@@ -43,6 +39,9 @@ data class Configuration(
     companion object {
         fun read(value: String): Configuration {
             val obj = JSONObject(value)
+            // Previously protected apps become unmanaged. Old archive entries keep their recorded reason.
+            val formerExceptions = obj.optJSONArray("apps")?.objects().orEmpty()
+                .filter { it.getBoolean("enabled") }.map { AppIdentity.parse(it.getString("app")) }.toSet()
             return Configuration(
                 version = obj.getLong("version"),
                 exceptionVersion = obj.getLong("exceptionVersion"),
@@ -50,10 +49,7 @@ data class Configuration(
                 collecting = obj.getBoolean("collecting"),
                 learning = obj.getBoolean("learning"),
                 retentionDays = obj.getInt("retention"),
-                managed = obj.getJSONArray("managed").strings().map(AppIdentity::parse).toSet(),
-                exceptionApps = obj.getJSONArray("apps").objects().associate {
-                    AppIdentity.parse(it.getString("app")) to it.getBoolean("enabled")
-                },
+                managed = obj.getJSONArray("managed").strings().map(AppIdentity::parse).toSet() - formerExceptions,
                 keywords = obj.getJSONArray("keywords").objects().map {
                     Keyword(it.getString("id"), it.getString("text"),
                         it.optJSONArray("scope")?.strings()?.map(AppIdentity::parse)?.toSet(), it.getBoolean("enabled"))

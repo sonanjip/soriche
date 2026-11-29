@@ -50,12 +50,16 @@ fun resolve(
     return Choice(fallback, id)
 }
 
+/** Id of the built-in fallback category: never scored; uncertain notifications are filed under it and kept. */
+const val OTHER_CATEGORY = "other"
+
+/** Lowest top score that still picks a category; below it the classification is uncertain. */
+const val MIN_SCORE = .50f
+
+/** Index of the highest score when it reaches [MIN_SCORE]; null when none does or any score is invalid. */
 fun winner(scores: FloatArray): Int? {
     if (scores.isEmpty() || scores.any { !it.isFinite() || it !in 0f..1f }) return null
-    val ranked = scores.indices.sortedByDescending { scores[it] }
-    return ranked.first().takeIf {
-        scores[it] >= .70f && scores[it] - (ranked.getOrNull(1)?.let { next -> scores[next] } ?: 0f) >= .15f - 1e-7f
-    }
+    return scores.indices.maxBy { scores[it] }.takeIf { scores[it] >= MIN_SCORE }
 }
 
 fun removalKind(reason: Int, requested: Boolean): String = when (reason) {

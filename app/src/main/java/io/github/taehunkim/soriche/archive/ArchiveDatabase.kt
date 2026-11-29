@@ -1,6 +1,9 @@
 package io.github.taehunkim.soriche.archive
 
 import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import io.github.taehunkim.soriche.rules.normalized
 import io.github.taehunkim.soriche.rules.AppIdentity
 import io.github.taehunkim.soriche.settings.objects
 import kotlinx.coroutines.flow.Flow
@@ -39,7 +42,10 @@ data class Snapshot(
     val feedback: Boolean = false,
     val reminded: Boolean = false,
     val observedFromPost: Boolean,
+    val correctedCategory: String? = null,
+    val correctedAt: Long? = null,
 ) {
+    val displayCategory get() = correctedCategory ?: category
     val app get() = AppIdentity.parse(identity)
     val fields get() = listOf(title, body) + JSONArray(conversation).objects().map { it.getString("text") }
 }
@@ -95,9 +101,21 @@ interface ArchiveDao {
         SELECT s.life, s.identity, s.category, s.title, s.body, s.conversation, s.model, e.kind, s.feedback, e.id
         FROM events e JOIN snapshots s ON e.life = s.life AND e.revision = s.revision
         WHERE e.at >= :cutoff AND s.category IS NOT NULL AND s.model IS NOT NULL AND s.observedFromPost = 1
-            AND s.exceptionId IS NULL AND s.protected = 0 AND e.kind IN ('USER_DISMISSED', 'CLICK_REMOVED')
+            AND s.exceptionId IS NULL AND s.protected = 0 AND s.correctedCategory IS NULL AND s.result != 'UNCERTAIN' AND e.kind IN ('USER_DISMISSED', 'CLICK_REMOVED')
         ORDER BY e.id
     """) suspend fun samples(cutoff: Long): List<Sample>
+    @Query("""
+        SELECT * FROM snapshots WHERE correctedAt >= :cutoff AND correctedCategory IS NOT NULL
+            AND identity = :identity AND channel IS :channel AND exceptionId IS NULL AND protected = 0
+        ORDER BY correctedAt DESC
+    """) suspend fun classificationCorrections(identity: String, channel: String?, cutoff: Long): List<Snapshot>
+
+    @Query("""
+        SELECT * FROM snapshots WHERE correctedAt >= :cutoff AND correctedCategory IS NOT NULL
+            AND exceptionId IS NULL AND protected = 0
+        ORDER BY correctedAt DESC
+    """) suspend fun recentClassificationCorrections(cutoff: Long): List<Snapshot>
+
     @Query("SELECT * FROM configuration WHERE id = 0") suspend fun settings(): SettingsRow?
     @Query("SELECT * FROM configuration WHERE id = 0") fun observeSettings(): Flow<SettingsRow?>
     @Upsert suspend fun settings(row: SettingsRow)
@@ -112,7 +130,20 @@ interface ArchiveDao {
 }
 
 @Database(entities = [Snapshot::class, Observation::class, SettingsRow::class, RuleVersion::class, LearningRun::class],
-    version = 1, exportSchema = true)
+    version = 2, exportSchema = true)
 abstract class ArchiveDatabase : RoomDatabase() {
     abstract fun dao(): ArchiveDao
 }
+
+internal val archiveMigration1To2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE snapshots ADD COLUMN correctedCategory TEXT")
+        db.execSQL("ALTER TABLE snapshots ADD COLUMN correctedAt INTEGER")
+    }
+}
+
+internal fun Snapshot.sameClassificationInput(other: Snapshot): Boolean =
+    identity == other.identity && channel == other.channel &&
+        fields.map(::normalized).let { values ->
+            values.any(String::isNotBlank) && values == other.fields.map(::normalized)
+        }

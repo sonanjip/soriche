@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.taehunkim.soriche.R
 import io.github.taehunkim.soriche.*
@@ -82,7 +83,10 @@ internal fun RulesPanel(app: SoricheApp, config: Configuration, mutate: Mutate) 
                 val updated = original.copy(name = name.trim(), description = description.trim(), action = action)
                 mutate { app.edit(reason) { value ->
                     if (value.categories.any { it.id == original.id }) value.copy(categories = value.categories.map {
-                        if (it.id == original.id) updated else it
+                        if (it.id != original.id) it else updated.copy(
+                            name = if (updated.name == original.name) it.name else updated.name,
+                            description = if (updated.description == original.description) it.description else updated.description,
+                        )
                     }) else if (value.categories.size < 32) value.copy(categories = value.categories + updated) else value
                 } }
             }) {
@@ -134,11 +138,13 @@ internal fun HistoryPanel(app: SoricheApp, versions: List<RuleVersion>, mutate: 
             val config = remember(version.configuration) { Configuration.read(version.configuration) }
             val previous = versions.firstOrNull { it.version < version.version }
                 ?.let { remember(it.configuration) { Configuration.read(it.configuration) } }
-            config.categories.filter { previous?.categories?.contains(it) != true }.forEach {
+            val context = LocalContext.current
+            val labels = config.categories.map { it.localizedDefaults(context) }.associateBy { it.id }
+            config.categories.filter { previous?.categories?.contains(it) != true }.map { labels.getValue(it.id) }.forEach {
                 Text("${it.name} · ${stringResource(it.action.label)}")
             }
             config.rules.filter { previous?.rules?.contains(it) != true }.forEach {
-                Text(listOfNotNull(it.app?.key, config.categories.find { c -> c.id == it.category }?.name,
+                Text(listOfNotNull(it.app?.key, labels[it.category]?.name,
                     stringResource(it.action.label)).joinToString(" · "))
             }
             Row {

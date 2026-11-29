@@ -4,12 +4,24 @@
 
 Soriche archives notifications from selected Android apps and uses OndolSaem to classify them on the device. It starts in observation mode. Automatic cleanup can keep an original, archive and remove it, or keep it and post one additional notification. Cleanup acts after Android posts the original.
 
+On first launch, Soriche opens a setup guide. You can reopen it in **Settings**. The theme follows Android, and **Settings → Language** lets you follow the system or pick English or Korean. Screenshots and screen recording are available by default. Enabling the optional archive lock blocks both inside Soriche.
+
 1. Install OndolSaem and prepare its decision and chat models. In Soriche Settings, check model readiness to request OndolSaem approval, then open OndolSaem and approve Soriche.
-2. Open **Notification access** in Soriche Settings and enable Soriche in Android. Choose **Managed apps**. The initial selection is empty.
+2. Open **Notification access** in Soriche Settings and enable Soriche in Android. Open **Settings → Managed apps** to choose apps individually or in bulk. When you search, bulk actions apply to the matching apps. The initial selection is empty.
 3. Review the archive and classification results. Edit categories and rules under **Rules**, then enable **Automatic cleanup** when ready. Android controls whether Soriche can post its own alerts.
-4. Add **Exception apps** or **Exception keywords** to keep originals and skip AI. Keywords match normalized text in the title, expanded body, and conversation messages. A keyword can cover all managed apps or selected profiles and packages.
+4. Open **Settings → Exception keywords** and add a keyword to keep originals and skip AI. Keywords match normalized text in the title, expanded body, and conversation messages. A keyword can cover all managed apps or selected profiles and packages.
 5. If a removed notification should have stayed, open it and select **Wrongly removed**. Soriche immediately pauses the responsible rule. Review the affected scope under **Rules**, or add a more specific keep rule from the archived item.
 
 Archive actions depend on Android's live intents. The archive can still display saved content after a restart. **Notify again** creates a Soriche notification. It cannot change source app read state. Android may redact sensitive content or withhold notifications under device and profile policies.
 
 See [development](docs/development.md), [privacy](docs/privacy.md), and the [approved specification](docs/spec.md).
+
+When upgrading, apps previously marked as active app exceptions are deselected in Managed apps. Their existing archive entries remain available.
+
+To correct a category, open an archived notification and choose **Change category**. You can restore its original category later. With learning enabled, Soriche can reuse an unambiguous correction for future notifications with the same normalized text from the same app profile and channel. It keeps the original notification when applying that correction. The idle learner treats the correction as classification context.
+
+**Settings → Test decision model** sends a short sample to OndolSaem. The archive shows when a notification was protected, when classification failed, and when the model answered without a confident category.
+
+Classification compares the notification text (app name, title, body, conversation) against every category except **Other** and picks the highest score. When no category reaches 0.50 the result is marked uncertain, filed under **Other**, and the original is kept.
+
+**Settings → Battery** (also in the setup guide) shows whether Soriche and OndolSaem are excluded from battery optimization. Excluding both is recommended so archiving, classification, and cleanup are not delayed in the background. On Galaxy, also add both to **Never sleeping apps**.

@@ -16,12 +16,13 @@ class PolicyTest {
         assertFalse(key.copy(text = " ").matches(work, listOf("alert")))
     }
 
-    @Test fun uncertainClassificationKeepsOriginal() {
-        assertNull(winner(floatArrayOf(.81f, .72f)))
-        assertNull(winner(floatArrayOf(.69f, .1f)))
+    @Test fun highestScorePicksCategory() {
+        assertEquals(0, winner(floatArrayOf(.81f, .72f)))
+        assertEquals(1, winner(floatArrayOf(.55f, .62f, .1f)))
+        assertEquals(0, winner(floatArrayOf(.5f, .1f)))
+        assertNull(winner(floatArrayOf(.49f, .1f)))
         assertNull(winner(floatArrayOf(.95f, Float.NaN)))
-        assertEquals(0, winner(floatArrayOf(.9f, .5f)))
-        assertEquals(0, winner(floatArrayOf(.9f, .75f)))
+        assertNull(winner(floatArrayOf()))
     }
 
     @Test fun pausedCategoryBeatsManualRemoval() {

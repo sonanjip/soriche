@@ -69,6 +69,7 @@ class LearningWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private data class Batch(
         val config: Configuration, val run: LearningRun, val groups: Map<Pair<String, String>, List<Sample>>,
         val corrections: List<Snapshot>,
+        val classificationCorrections: List<Snapshot>,
     )
 
     private suspend fun learn(idle: () -> Boolean) {
@@ -94,7 +95,12 @@ class LearningWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 row.feedback && row.app in config.managed && row.exceptionId == null && !row.protected &&
                     config.exception(row.app, row.fields) == null
             }.sortedByDescending(Snapshot::capturedAt).take(8).toList()
-            Batch(config, pending, mapOf(selected.toPair()), corrections)
+            val cutoff = now - minOf(30, config.retentionDays) * DAY
+            val classificationCorrections = dao.recentClassificationCorrections(cutoff).asSequence().filter { row ->
+                row.capturedAt >= cutoff && row.identity == selected.key.first && row.app in config.managed &&
+                    config.exception(row.app, row.fields) == null && config.categories.any { it.id == row.correctedCategory }
+            }.take(8).toList()
+            Batch(config, pending, mapOf(selected.toPair()), corrections, classificationCorrections)
         }
         val (model, output) = app.models.propose(prompt(batch))
         val proposal = Proposal.parse(output)
@@ -104,6 +110,10 @@ class LearningWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val config = app.configuration()
             if (!idle() || !config.learning || config.version != batch.config.version || latestModel != decisionModel ||
                 dao.run() != batch.run) return
+            if (batch.classificationCorrections.any { exemplar ->
+                    val current = dao.snapshot(exemplar.life)
+                    current?.correctedAt != exemplar.correctedAt || current?.correctedCategory != exemplar.correctedCategory
+                }) return
             val shown = proposal?.let { batch.groups[it.identity to it.category] }
             val rows = eligible(config, latestModel, System.currentTimeMillis())
             val freshGroup = proposal?.let { p -> rows.filter { it.id <= batch.run.boundary &&
@@ -163,13 +173,25 @@ class LearningWorker(context: Context, params: WorkerParameters) : CoroutineWork
         .put("feedback", JSONArray(batch.corrections.map {
             JSONObject().put("identity", it.identity).put("category", it.category).put("rule", it.rule)
                 .put("title", it.title.take(100))
+        }))
+        .put("classificationCorrections", JSONArray(batch.classificationCorrections.map {
+            JSONObject().put("identity", it.identity).put("channel", it.channel)
+                .put("originalCategory", it.category).put("correctedCategory", it.correctedCategory)
+                .put("title", it.title.take(100)).put("body", it.body.take(220))
         })).toString()
 
     private suspend fun validate(proposal: Proposal, config: Configuration, rows: List<Sample>, model: String): Rule? {
         val identity = AppIdentity.parse(proposal.identity)
         val category = config.categories.firstOrNull { it.id == proposal.category } ?: return null
         val records = dao.snapshots()
-        val counterexample = records.any { it.identity == proposal.identity && it.category == proposal.category && it.feedback }
+        val counterexample = records.any { row ->
+            row.identity == proposal.identity && (
+                row.category == proposal.category && row.feedback ||
+                    row.correctedCategory != null && !row.protected && row.exceptionId == null &&
+                    config.exception(row.app, row.fields) == null &&
+                    (row.category == proposal.category || row.correctedCategory == proposal.category)
+                )
+        }
         if (!validEvidence(proposal, rows, counterexample)) return null
         if ("category:${category.id}" in config.paused || scopeKey(identity.key, category.id) in config.learningBlocked) return null
         val existing = config.rules.firstOrNull { it.learned && it.app == identity && it.category == category.id }
