@@ -25,6 +25,17 @@ class PolicyTest {
         assertNull(winner(floatArrayOf()))
     }
 
+    @Test fun chatGroupFlagSettlesPersonalVersusGroup() {
+        val all = setOf("ads", "groups", "personal", "utility")
+        assertEquals("personal", conversationCategory("groups", false, all))
+        assertEquals("groups", conversationCategory("personal", true, all))
+        assertNull(conversationCategory(null, false, all))
+        assertEquals("ads", conversationCategory("ads", false, all))
+        assertEquals("groups", conversationCategory("groups", null, all))
+        assertNull(conversationCategory(null, null, all))
+        assertEquals("groups", conversationCategory("groups", false, all - "personal"))
+    }
+
     @Test fun pausedCategoryBeatsManualRemoval() {
         val remove = Rule("r", personal, "ads", Action.REMOVE, false, 0)
         assertEquals(Action.KEEP, resolve(personal, "ads", Action.REMOVE, listOf(remove), setOf("category:ads")).action)

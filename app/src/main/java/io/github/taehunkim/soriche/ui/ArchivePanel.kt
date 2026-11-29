@@ -140,7 +140,7 @@ internal fun ArchiveDetail(app: SoricheApp, config: Configuration, row: Snapshot
         row.rule?.let {
             val name = if (it.startsWith("category:")) stringResource(R.string.category)
             else config.rules.find { rule -> rule.id == it }?.let { rule ->
-                listOfNotNull(rule.app?.key, rule.contains, config.categories.find { c -> c.id == rule.category }?.name)
+                listOfNotNull(rule.app?.let { a -> appName(a) }, rule.contains, config.categories.find { c -> c.id == rule.category }?.name)
                     .joinToString(" · ").ifBlank { stringResource(R.string.all) }
             } ?: it
             Text("${stringResource(R.string.rule)} · $name")

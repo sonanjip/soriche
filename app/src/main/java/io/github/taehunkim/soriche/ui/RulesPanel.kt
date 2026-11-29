@@ -11,6 +11,7 @@ import io.github.taehunkim.soriche.*
 import io.github.taehunkim.soriche.archive.RuleVersion
 import io.github.taehunkim.soriche.rules.*
 import io.github.taehunkim.soriche.settings.Configuration
+import java.text.DateFormat
 import java.util.Date
 import java.util.UUID
 
@@ -56,7 +57,7 @@ internal fun RulesPanel(app: SoricheApp, config: Configuration, mutate: Mutate) 
         listOf(false, true).forEach { learned ->
             if (learned) Heading(R.string.learned)
             config.rules.filter { it.learned == learned }.sortedBy(Rule::order).forEach { item ->
-                val applies = listOfNotNull(item.app?.key, config.categories.find { it.id == item.category }?.name, item.contains)
+                val applies = listOfNotNull(item.app?.let { appName(it) }, config.categories.find { it.id == item.category }?.name, item.contains)
                 Text(applies.joinToString(" · ").ifBlank { stringResource(R.string.all) })
                 val paused = item.id in config.paused
                 Text(stringResource(if (paused) R.string.paused else item.action.label))
@@ -133,7 +134,7 @@ internal fun HistoryPanel(app: SoricheApp, versions: List<RuleVersion>, mutate: 
         if (versions.isEmpty()) Text(stringResource(R.string.history_empty))
         versions.forEach { version ->
             Text(stringResource(R.string.version, version.version, version.affected), style = MaterialTheme.typography.titleMedium)
-            Text(Date(version.time).toString())
+            Text(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(version.time)))
             Text(if (version.reason == "BASELINE") stringResource(R.string.baseline) else version.reason)
             val config = remember(version.configuration) { Configuration.read(version.configuration) }
             val previous = versions.firstOrNull { it.version < version.version }
@@ -144,7 +145,7 @@ internal fun HistoryPanel(app: SoricheApp, versions: List<RuleVersion>, mutate: 
                 Text("${it.name} · ${stringResource(it.action.label)}")
             }
             config.rules.filter { previous?.rules?.contains(it) != true }.forEach {
-                Text(listOfNotNull(it.app?.key, labels[it.category]?.name,
+                Text(listOfNotNull(it.app?.let { a -> appName(a) }, labels[it.category]?.name,
                     stringResource(it.action.label)).joinToString(" · "))
             }
             Row {

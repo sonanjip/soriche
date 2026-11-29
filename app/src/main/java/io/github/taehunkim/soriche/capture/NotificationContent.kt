@@ -24,6 +24,8 @@ internal data class Content(
     val title: String, val body: String, val messages: JSONArray, val buttons: JSONArray,
     val format: String, val progress: Int?, val max: Int, val indeterminate: Boolean,
     val image: Any?, val protected: Boolean,
+    /** MessagingStyle's own group flag (legacy: a conversation title); null when it is not a conversation. */
+    val groupConversation: Boolean? = null,
 ) {
     val fields get() = listOf(title, body) + List(messages.length()) { messages.getJSONObject(it).getString("text") }
 }
@@ -40,7 +42,8 @@ internal fun readContent(context: Context, sbn: StatusBarNotification): Content 
     val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.joinToString("\n").orEmpty()
     val body = listOf(expandedTitle.takeIf { it != title }.orEmpty(), expanded, lines, text)
         .filter { it.isNotBlank() }.distinct().joinToString("\n")
-    val chat = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)?.messages.orEmpty()
+    val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)
+    val chat = style?.messages.orEmpty()
     val messages = JSONArray(chat.map {
         JSONObject().put("text", it.text?.toString().orEmpty()).put("time", it.timestamp)
             .put("sender", it.person?.name?.toString().orEmpty())
@@ -75,7 +78,8 @@ internal fun readContent(context: Context, sbn: StatusBarNotification): Content 
         // The listener receives full content while the device is locked; real redaction is caught by looksRedacted.
         fields.all { it.isBlank() } || fields.any { looksRedacted(context, it) }
     return Content(title, body, messages, buttons, format,
-        extras.getInt(Notification.EXTRA_PROGRESS).takeIf { max > 0 || indeterminate }, max, indeterminate, image, blocked)
+        extras.getInt(Notification.EXTRA_PROGRESS).takeIf { max > 0 || indeterminate }, max, indeterminate, image, blocked,
+        style?.isGroupConversation)
 }
 
 @Suppress("DiscouragedApi")

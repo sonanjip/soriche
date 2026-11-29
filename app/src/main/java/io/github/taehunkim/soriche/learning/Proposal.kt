@@ -8,8 +8,11 @@ internal data class Proposal(val identity: String, val category: String, val act
     companion object {
         private val fields = setOf("identity", "category", "action", "count", "reason")
 
+        /** Small chat models often wrap their JSON in one Markdown code fence; anything else around it is rejected. */
+        private val fence = Regex("""\A\s*```(?:json)?[ \t]*\n(.*)\n[ \t]*```\s*\z""", RegexOption.DOT_MATCHES_ALL)
+
         fun parse(text: String): Proposal? = runCatching {
-            val reader = org.json.JSONTokener(text)
+            val reader = org.json.JSONTokener(fence.matchEntire(text)?.groupValues?.get(1) ?: text)
             val obj = reader.nextValue() as JSONObject
             check(reader.nextClean() == '\u0000' && obj.keys().asSequence().toSet() == fields)
             val count = obj.get("count")

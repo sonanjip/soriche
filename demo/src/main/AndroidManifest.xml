@@ -1,0 +1,17 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.INTERNET" xmlns:tools="http://schemas.android.com/tools" tools:node="remove" />
+    <application android:label="@string/sender_name" android:icon="@drawable/ic_sender" android:allowBackup="false">
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- adb shell am broadcast -a io.github.taehunkim.soriche.demo.POST -p <package> \
+             -\-es title T -\-es text B -\-es channel promo|messages -\-ei id N   (-\-ei cancel N removes one; -\-es sender NAME [-\-ez group true] posts a chat) -->
+        <receiver android:name=".PostReceiver" android:exported="true">
+            <intent-filter><action android:name="io.github.taehunkim.soriche.demo.POST" /></intent-filter>
+        </receiver>
+    </application>
+</manifest>

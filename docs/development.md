@@ -17,10 +17,21 @@ adb shell am instrument -w -e realListener true io.github.taehunkim.soriche.test
 
 The real listener test posts a synthetic shell notification on an emulator and configures its package from the test process. This exercises the public notification listener path. Use a disposable emulator with no personal data because the tests clear Soriche's development archive. For the device matrix, verify standard, expanded, picture, messaging, progress, grouped, ongoing, and sensitive examples. Record the Android version, source app, archive fidelity, callback reason, and whether an original action survives process restart. Measure cold and warm classification latency, queue pressure, storage use, and idle interruption on hardware.
 
+## Demo recording
+
+`demo` is a debug-only app that posts sample notifications as two fictional apps (flavors `shop` → 한빛마트 / Hanbit Mart, `chat` → 모아톡 / Moa Talk). It is never part of Soriche's release. Build it with `scripts/verify.sh :demo:assembleShopDebug :demo:assembleChatDebug`, install both APKs, grant `POST_NOTIFICATIONS`, and post with an explicit broadcast:
+
+```sh
+adb shell am broadcast -f 32 -n io.github.taehunkim.soriche.demo.shop/io.github.taehunkim.soriche.demo.PostReceiver \
+    --ei id 1 --es channel promo --es title "'(광고) 주말 특가'" --es text "'전 품목 할인'"
+```
+
+`--ei cancel <id>` removes one. Each notification gets its own group so Android does not bundle them. `docs/images/demo.gif` was recorded on the emulator with real OndolSaem models (`nli-mdeberta-v3-w8`, `chat-gemma4-e2b`): about 20 ads were posted and swiped away one by one, then the first-capture time in the `learning` table was moved back two days and the screen stayed off while charging so the idle learning pass could run.
+
 ## Architecture
 
 - `capture` hands notifications to a bounded archive queue and tracks active revisions. A second queue runs decision inference away from callbacks. An observation gap invalidates pending authority. Decision calls time out after 15 seconds, and items older than 45 seconds in the queue stay in the tray.
-- `archive` stores one current snapshot per observed life, plus raw and normalized observations. Room schemas are exported. The 1 → 2 migration adds optional classification corrections and preserves existing archive entries. Future schema changes require an explicit migration and a migration test. There is no destructive fallback.
+- `archive` stores one current snapshot per observed life, plus raw and normalized observations. Room schemas are exported. The 1 → 2 migration adds optional classification corrections and preserves existing archive entries. The 2 → 3 migration adds the optional group-conversation flag of chat notifications. Future schema changes require an explicit migration and a migration test. There is no destructive fallback.
 - `rules` normalizes exceptions and resolves actions. The repository serializes settings changes with execution. The listener re-reads the active original before requesting cleanup. Removal stays unconfirmed until Android reports a matching callback.
 - `learning` checks charging and the SDK idle state, persists a batch boundary, and sends bounded examples without tools. It validates the proposal against retained evidence, checks it against protected cases, and applies versioned changes atomically. WorkManager can retry an interrupted batch.
 - `ui` exposes settings, editing, archive actions and feedback, and rule version history.

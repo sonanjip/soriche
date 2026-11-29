@@ -159,6 +159,7 @@ class LearningWorker(context: Context, params: WorkerParameters) : CoroutineWork
         .put("groups", JSONArray(batch.groups.map { (group, samples) ->
             JSONObject().put("identity", group.first).put("category", group.second).put("count", samples.size)
                 .put("dismissed", samples.count { it.kind == "USER_DISMISSED" })
+                .put("opened", samples.count { it.kind == "CLICK_REMOVED" })
                 .put("examples", JSONArray(samples.sortedBy { it.kind != "CLICK_REMOVED" }.take(3).map {
                     JSONObject().put("title", it.title.take(100)).put("body", it.body.take(220)).put("event", it.kind)
                 }))

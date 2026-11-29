@@ -74,6 +74,9 @@ class SoricheListener : NotificationListenerService() {
         if (sbn.packageName == packageName) return
         synchronized(state) {
             if (!connection) return
+            // Group summaries (an app's own, or the one Android adds when it bundles an app's notifications) only
+            // repeat their children: never archived or processed.
+            if (sbn.isSummary() && sbn.key !in live) return
             val previous = live[sbn.key]
             val stamp = Stamp(previous?.life ?: UUID.randomUUID().toString(), (previous?.revision ?: 0) + 1,
                 previous?.observed ?: observed, generation)
@@ -90,6 +93,7 @@ class SoricheListener : NotificationListenerService() {
 
     override fun onNotificationRemoved(sbn: StatusBarNotification, rankingMap: RankingMap?, reason: Int) {
         synchronized(state) {
+            if (sbn.isSummary() && sbn.key !in live) return
             val stamp = live.remove(sbn.key) ?: if (reason == 23 && app.mayCollect(sbn.packageName))
                 Stamp("", 0, false, generation) else return
             val ours = requested.remove(sbn.key) == stamp
@@ -134,3 +138,5 @@ internal class RuntimeActions {
     @Synchronized fun forget(life: String) { refs.remove(life) }
     @Synchronized fun clear() { refs.clear() }
 }
+
+private fun StatusBarNotification.isSummary() = notification.flags and Notification.FLAG_GROUP_SUMMARY != 0

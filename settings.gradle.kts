@@ -15,6 +15,8 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Soriche"
 include(":app")
+// Demo-only notification sender used to record README demos; never shipped with Soriche.
+include(":demo")
 
 // Develop against a sibling checkout: `ondolsaem.dir=../ondolsaem` in local.properties builds the SDK from source
 // instead of the JitPack artifact (com.github.sonanjip:ondolsaem:<tag>).

@@ -56,6 +56,23 @@ const val OTHER_CATEGORY = "other"
 /** Lowest top score that still picks a category; below it the classification is uncertain. */
 const val MIN_SCORE = .50f
 
+const val PERSONAL_CATEGORY = "personal"
+const val GROUP_CATEGORY = "groups"
+
+/**
+ * The chat's own group flag settles personal versus group messages, which text alone rarely shows. It only swaps a
+ * [best] guess of one messaging category for the other when that category exists: any other category, and an
+ * uncertain result (null), stand, so an ad sent as a chat is not filed as a personal message.
+ */
+fun conversationCategory(best: String?, groupConversation: Boolean?, available: Set<String>): String? {
+    val messaging = when (groupConversation) {
+        true -> GROUP_CATEGORY
+        false -> PERSONAL_CATEGORY
+        null -> return best
+    }.takeIf { it in available } ?: return best
+    return if (best == PERSONAL_CATEGORY || best == GROUP_CATEGORY) messaging else best
+}
+
 /** Index of the highest score when it reaches [MIN_SCORE]; null when none does or any score is invalid. */
 fun winner(scores: FloatArray): Int? {
     if (scores.isEmpty() || scores.any { !it.isFinite() || it !in 0f..1f }) return null

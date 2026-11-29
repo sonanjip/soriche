@@ -34,7 +34,7 @@ class SoricheApp : Application() {
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     internal val gate = Mutex()
     internal val db by lazy { Room.databaseBuilder(this, ArchiveDatabase::class.java, "archive")
-        .addMigrations(archiveMigration1To2).build() }
+        .addMigrations(archiveMigration1To2, archiveMigration2To3).build() }
     internal val dao get() = db.dao()
     internal val assets by lazy { Assets(this) }
     internal val client by lazy { OndolSaemClient(this) }
@@ -257,6 +257,7 @@ class SoricheApp : Application() {
                     else -> "ARCHIVED"
                 },
                 reminded = previous?.reminded == true, observedFromPost = event.stamp.observed,
+                groupConversation = content.groupConversation,
             )
             val row = if (previous?.correctedCategory != null && captured.sameClassificationInput(previous)) {
                 captured.copy(category = previous.category, model = previous.model,

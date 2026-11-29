@@ -11,6 +11,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.taehunkim.soriche.R
 import io.github.taehunkim.soriche.rules.Action
+import io.github.taehunkim.soriche.rules.AppIdentity
+import androidx.compose.ui.platform.LocalContext
 
 internal val Action.label get() = when (this) {
     Action.KEEP -> R.string.keep
@@ -67,4 +69,13 @@ internal val Action.label get() = when (this) {
         text = { Form(content) },
         confirmButton = { TextButton(onClick = { save(); close() }, enabled = enabled) { Text(stringResource(R.string.save)) } },
         dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.cancel)) } })
+}
+
+/** "App name · profile N" for a rule's app; the package name when the app is gone. */
+@Composable internal fun appName(app: AppIdentity): String {
+    val pm = LocalContext.current.packageManager
+    val label = remember(app) {
+        runCatching { pm.getApplicationLabel(pm.getApplicationInfo(app.pkg, 0)).toString() }.getOrDefault(app.pkg)
+    }
+    return stringResource(R.string.cohort, label, app.profile)
 }

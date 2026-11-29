@@ -44,6 +44,8 @@ data class Snapshot(
     val observedFromPost: Boolean,
     val correctedCategory: String? = null,
     val correctedAt: Long? = null,
+    /** True for a group chat, false for a one-to-one chat, null when not a conversation (schema 3). */
+    val groupConversation: Boolean? = null,
 ) {
     val displayCategory get() = correctedCategory ?: category
     val app get() = AppIdentity.parse(identity)
@@ -130,7 +132,7 @@ interface ArchiveDao {
 }
 
 @Database(entities = [Snapshot::class, Observation::class, SettingsRow::class, RuleVersion::class, LearningRun::class],
-    version = 2, exportSchema = true)
+    version = 3, exportSchema = true)
 abstract class ArchiveDatabase : RoomDatabase() {
     abstract fun dao(): ArchiveDao
 }
@@ -142,8 +144,14 @@ internal val archiveMigration1To2 = object : Migration(1, 2) {
     }
 }
 
+internal val archiveMigration2To3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE snapshots ADD COLUMN groupConversation INTEGER")
+    }
+}
+
 internal fun Snapshot.sameClassificationInput(other: Snapshot): Boolean =
-    identity == other.identity && channel == other.channel &&
+    identity == other.identity && channel == other.channel && groupConversation == other.groupConversation &&
         fields.map(::normalized).let { values ->
             values.any(String::isNotBlank) && values == other.fields.map(::normalized)
         }

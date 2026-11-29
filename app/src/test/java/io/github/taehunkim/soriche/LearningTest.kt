@@ -19,6 +19,15 @@ class LearningTest {
         assertNull(Proposal.parse(valid + " {}"))
     }
 
+    @Test fun acceptsOneSurroundingCodeFenceOnly() {
+        val valid = """{"identity":"0:fake.app","category":"ads","action":"REMOVE","count":20,"reason":"Recent samples"}"""
+        assertEquals(proposal, Proposal.parse("```json\n$valid\n```"))
+        assertEquals(proposal, Proposal.parse("  ```\n$valid\n```\n"))
+        assertNull(Proposal.parse("Here you go:\n```json\n$valid\n```"))
+        assertNull(Proposal.parse("```json\n$valid\n```\nDone."))
+        assertNull(Proposal.parse("```json\n$valid {}\n```"))
+    }
+
     @Test fun removalRequiresIndependentEvidenceWithoutContradictions() {
         val evidence = (1..20).map { sample(it) }
         assertTrue(validEvidence(proposal, evidence, false))

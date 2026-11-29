@@ -21,3 +21,7 @@ Category corrections follow archive retention and are removed when the archived 
 Soriche declares `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` only to show Android's exemption dialog when you tap the button in setup or Settings. It reads whether Soriche and OndolSaem are exempt and changes nothing on its own.
 
 소리체는 설정 안내나 설정 화면에서 버튼을 눌렀을 때 안드로이드의 배터리 최적화 제외 요청 창을 띄우려고 `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` 권한을 선언합니다. 소리체와 온돌샘의 제외 여부만 읽고, 스스로 바꾸지는 않습니다.
+
+For chat notifications, Soriche also stores whether the app marked the conversation as a group chat. It is used only to tell personal from group messages.
+
+대화형 알림은 앱이 단체 대화로 표시했는지도 함께 저장합니다. 개인연락과 단체연락을 구분하는 데만 씁니다.
