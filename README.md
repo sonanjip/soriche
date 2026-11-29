@@ -2,6 +2,8 @@
 
 [한국어](README.ko.md)
 
+*It learns from you and sifts your notifications.*
+
 Soriche archives notifications from selected Android apps and uses OndolSaem to classify them on the device. It starts in observation mode. Automatic cleanup can keep an original, archive and remove it, or keep it and post one additional notification. Cleanup acts after Android posts the original.
 
 <p>
@@ -33,6 +35,8 @@ Classification compares the notification text (app name, title, body, conversati
 ## About the name
 
 **소리체 (Soriche)** joins two Korean nouns: **소리** (*sori*, sound — here the chime of a notification) and **체** (*che*, a sieve). Like a kitchen sieve it lets what matters through and holds back the rest: notifications are sorted on the phone, kept, archived and removed, or raised again. Like its sibling apps it is a pair of everyday Korean words that is easy to say in English ("so-ree-che").
+
+The backronym spells out what it does: **S**mart **O**n-device **R**ules for **I**ntelligent **C**lassification and **H**istory of **E**vents.
 
 ## License
 
