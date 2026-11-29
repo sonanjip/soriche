@@ -22,7 +22,10 @@ class RetentionWorker(context: Context, params: WorkerParameters) : CoroutineWor
     override suspend fun doWork(): Result {
         val app = applicationContext as SoricheApp
         return try {
-            app.gate.withLock { app.prune() }
+            app.gate.withLock {
+                app.prune()
+                app.maybeDigest()
+            }
             Result.success()
         } catch (e: CancellationException) {
             throw e

@@ -25,4 +25,15 @@ class SettingsMigrationTest {
         assertEquals(original.keywords, migrated.keywords)
         assertEquals(migrated, Configuration.read(migrated.json()))
     }
+
+    @Test fun settingsSavedBeforeRemovalSummariesUseItsDefaults() {
+        val old = JSONObject(Configuration(digest = false, digestCount = 50, digestHours = 1).json())
+            .apply { remove("digest"); remove("digestCount"); remove("digestHours") }
+        val read = Configuration.read(old.toString())
+        assertEquals(true, read.digest)
+        assertEquals(10, read.digestCount)
+        assertEquals(6, read.digestHours)
+        val custom = Configuration(digest = false, digestCount = 20, digestHours = 12)
+        assertEquals(custom, Configuration.read(custom.json()))
+    }
 }

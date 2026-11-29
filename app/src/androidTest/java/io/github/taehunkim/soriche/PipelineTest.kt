@@ -1,5 +1,10 @@
 package io.github.taehunkim.soriche
 
+import kotlinx.coroutines.flow.first
+import androidx.datastore.preferences.core.edit
+import android.os.Build
+import android.app.NotificationManager
+import android.Manifest
 import android.app.Notification
 import android.content.ComponentName
 import android.service.notification.NotificationListenerService
@@ -101,6 +106,35 @@ class PipelineTest {
         await(next, "KEPT")
         assertTrue(checkNotNull(app.dao.snapshot(life)).feedback)
         assertEquals(1, execution.get())
+    }
+
+    @Test fun removalSummaryPostsAtTheCountAndCountsOnlyNewRemovals(): Unit = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        if (Build.VERSION.SDK_INT >= 33) {
+            instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val manager = app.getSystemService(NotificationManager::class.java)
+        fun summaries() = manager.activeNotifications.count { it.tag == "removal-digest" }
+        manager.cancel("removal-digest", 1)
+        app.edit { it.copy(digest = true, digestCount = 3, digestHours = 24) }
+        val since = System.currentTimeMillis() - 1
+        app.preferences.edit { it[digestSince] = since }
+
+        repeat(2) { await(post(), "REMOVED") }
+        assertEquals(2, app.dao.removedSince(since).size)
+        assertEquals(since, app.preferences.data.first()[digestSince])
+        assertEquals(0, summaries())
+
+        await(post(), "REMOVED")
+        withTimeout(5_000) { while (summaries() == 0) delay(25) }
+        val moved = checkNotNull(app.preferences.data.first()[digestSince])
+        assertTrue(moved > since)
+        manager.cancel("removal-digest", 1)
+
+        await(post(), "REMOVED")
+        delay(300)
+        assertEquals(1, app.dao.removedSince(moved).size)
+        assertEquals(0, summaries())
     }
 
     @Test fun modelErrorRetainsOriginal(): Unit = runBlocking {

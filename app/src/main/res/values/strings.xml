@@ -136,7 +136,7 @@
     <string name="lock_capture_help">Archive lock also blocks screenshots and screen recording in Soriche.</string>
     <string name="setup_title">Get started with Soriche</string>
     <string name="setup_intro">Set up notification access and OndolSaem. You can finish now and return to these controls in Settings.</string>
-    <string name="setup_notifications">Optional. Allow Soriche notifications for reminders and rule updates.</string>
+    <string name="setup_notifications">Optional. Allow Soriche notifications for removal summaries, reminders, and rule updates.</string>
     <string name="setup_host">Connect OndolSaem</string>
     <string name="setup_managed">Choose which apps Soriche can observe in Settings. Soriche starts in observation mode.</string>
     <string name="setup_finish">Continue to Settings</string>
@@ -179,4 +179,23 @@
     <string name="battery_host_no">OndolSaem: battery optimized. Classification runs in OndolSaem. Open its app info, then set Battery to Unrestricted.</string>
     <string name="battery_host_open">Open OndolSaem app info</string>
     <string name="battery_samsung">On Galaxy, also open Settings → Battery → Background usage limits and add Soriche and OndolSaem to Never sleeping apps.</string>
+    <string name="digest">Removal summary</string>
+    <string name="digest_help">Soriche posts a quiet summary of the notifications it removed, so you can spot one it should have kept. Tap it to see them in the archive. Timing is approximate.</string>
+    <string name="digest_count_label">After</string>
+    <string name="digest_hours_label">Or every</string>
+    <string name="digest_channel">Removal summaries</string>
+    <string name="digest_group">%1$s: %2$d</string>
+    <string name="digest_more">+%1$d more</string>
+    <plurals name="digest_count">
+        <item quantity="one">%1$d removal</item>
+        <item quantity="other">%1$d removals</item>
+    </plurals>
+    <plurals name="digest_hours">
+        <item quantity="one">%1$d hour</item>
+        <item quantity="other">%1$d hours</item>
+    </plurals>
+    <plurals name="digest_title">
+        <item quantity="one">Soriche removed %1$d notification</item>
+        <item quantity="other">Soriche removed %1$d notifications</item>
+    </plurals>
 </resources>

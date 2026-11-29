@@ -54,10 +54,26 @@ class MainActivity : AppCompatActivity() {
         unlocked = it.resultCode == RESULT_OK
     }
     private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    /** Bumped when a removal summary is opened: shows the archive filtered to removed notifications. */
+    private var openRemoved by mutableIntStateOf(0)
+
+    private fun handle(intent: Intent?) {
+        if (intent?.getBooleanExtra(OPEN_REMOVED, false) == true) {
+            intent.removeExtra(OPEN_REMOVED)
+            openRemoved++
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handle(intent)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) handle(intent)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
@@ -148,6 +164,13 @@ class MainActivity : AppCompatActivity() {
             }
             return
         }
+        LaunchedEffect(openRemoved) {
+            if (openRemoved > 0) {
+                tab = 0
+                selected = null
+                settingsPage = SettingsPage.MAIN
+            }
+        }
         val onSettingsPage = tab == 3 && settingsPage != SettingsPage.MAIN
         val returnToSettings = { settingsPage = SettingsPage.MAIN }
         BackHandler(selected != null || tab != 0) {
@@ -192,7 +215,7 @@ class MainActivity : AppCompatActivity() {
                         when {
                             !canRead -> Button(onClick = ::unlock) { Text(stringResource(R.string.unlock)) }
                             record != null -> ArchiveDetail(app, config, record, { selected = null }, ::mutate)
-                            else -> ArchiveList(app, config, records) { selected = it }
+                            else -> ArchiveList(app, config, records, openRemoved) { selected = it }
                         }
                     }
                     1 -> RulesPanel(app, config, ::mutate)

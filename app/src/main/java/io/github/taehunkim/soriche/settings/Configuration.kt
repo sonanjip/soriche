@@ -17,6 +17,10 @@ data class Configuration(
     val rules: List<Rule> = emptyList(),
     val paused: Set<String> = emptySet(),
     val learningBlocked: Set<String> = emptySet(),
+    /** Removal summary: post one when [digestCount] removals pile up or [digestHours] pass with at least one. */
+    val digest: Boolean = true,
+    val digestCount: Int = 10,
+    val digestHours: Int = 6,
 ) {
     fun exception(identity: AppIdentity, fields: List<String>): String? =
         keywords.firstOrNull { it.matches(identity, fields) }?.let { "keyword:${it.id}" }
@@ -34,7 +38,8 @@ data class Configuration(
             JSONObject().put("id", it.id).put("name", it.name).put("description", it.description).put("action", it.action.name)
         }))
         .put("rules", JSONArray(rules.map(Rule::json)))
-        .put("paused", JSONArray(paused.toList())).put("learningBlocked", JSONArray(learningBlocked.toList())).toString()
+        .put("paused", JSONArray(paused.toList())).put("learningBlocked", JSONArray(learningBlocked.toList()))
+        .put("digest", digest).put("digestCount", digestCount).put("digestHours", digestHours).toString()
 
     companion object {
         fun read(value: String): Configuration {
@@ -61,6 +66,9 @@ data class Configuration(
                 rules = obj.getJSONArray("rules").objects().map(::readRule),
                 paused = obj.getJSONArray("paused").strings().toSet(),
                 learningBlocked = obj.optJSONArray("learningBlocked")?.strings()?.toSet().orEmpty(),
+                digest = obj.optBoolean("digest", true),
+                digestCount = obj.optInt("digestCount", 10),
+                digestHours = obj.optInt("digestHours", 6),
             )
         }
     }

@@ -73,6 +73,10 @@ fun conversationCategory(best: String?, groupConversation: Boolean?, available: 
     return if (best == PERSONAL_CATEGORY || best == GROUP_CATEGORY) messaging else best
 }
 
+/** True when a removal summary is due: [count] removals since [sinceMs], or [hours] passed with at least one. */
+fun digestDue(pending: Int, sinceMs: Long, nowMs: Long, count: Int, hours: Int): Boolean =
+    pending >= 1 && (pending >= count || nowMs - sinceMs >= hours * 3_600_000L)
+
 /** Index of the highest score when it reaches [MIN_SCORE]; null when none does or any score is invalid. */
 fun winner(scores: FloatArray): Int? {
     if (scores.isEmpty() || scores.any { !it.isFinite() || it !in 0f..1f }) return null

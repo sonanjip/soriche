@@ -25,3 +25,7 @@ Soriche declares `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` only to show Android's e
 For chat notifications, Soriche also stores whether the app marked the conversation as a group chat. It is used only to tell personal from group messages.
 
 대화형 알림은 앱이 단체 대화로 표시했는지도 함께 저장합니다. 개인연락과 단체연락을 구분하는 데만 씁니다.
+
+The removal summary is Soriche's own notification. It shows the app names, categories and titles of notifications Soriche removed; on the lock screen it shows only the count.
+
+정리 요약 알림은 소리체 자체 알림입니다. 소리체가 지운 알림의 앱 이름·카테고리·제목을 보여 주며, 잠금 화면에는 개수만 표시합니다.

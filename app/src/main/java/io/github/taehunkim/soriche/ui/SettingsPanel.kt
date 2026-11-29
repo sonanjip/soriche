@@ -3,6 +3,7 @@ package io.github.taehunkim.soriche.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.taehunkim.soriche.R
@@ -32,6 +33,18 @@ internal fun SettingsPanel(
         Toggle(stringResource(R.string.collecting), config.collecting) { v -> mutate { app.edit { it.copy(collecting = v) } } }
         Toggle(stringResource(R.string.automatic), config.automatic) { v -> mutate { app.edit { it.copy(automatic = v) } } }
         Text(stringResource(if (config.automatic) R.string.automatic_help else R.string.observe))
+        Toggle(stringResource(R.string.digest), config.digest) { v -> mutate { app.edit { it.copy(digest = v) } } }
+        Text(stringResource(R.string.digest_help))
+        if (config.digest) {
+            Choice(stringResource(R.string.digest_count_label), pluralStringResource(R.plurals.digest_count, config.digestCount, config.digestCount),
+                listOf(5, 10, 20, 50).map { it to pluralStringResource(R.plurals.digest_count, it, it) }) { n ->
+                mutate { app.edit { it.copy(digestCount = n) } }
+            }
+            Choice(stringResource(R.string.digest_hours_label), pluralStringResource(R.plurals.digest_hours, config.digestHours, config.digestHours),
+                listOf(1, 3, 6, 12, 24).map { it to pluralStringResource(R.plurals.digest_hours, it, it) }) { h ->
+                mutate { app.edit { it.copy(digestHours = h) } }
+            }
+        }
         Toggle(stringResource(R.string.learning), config.learning) { v -> mutate { app.edit { it.copy(learning = v) } } }
         Toggle(stringResource(R.string.lock), locked, lock)
         if (locked) Text(stringResource(R.string.lock_capture_help))

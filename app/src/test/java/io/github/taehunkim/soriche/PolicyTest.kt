@@ -36,6 +36,15 @@ class PolicyTest {
         assertEquals("groups", conversationCategory("groups", false, all - "personal"))
     }
 
+    @Test fun removalSummaryIsDueByCountOrTime() {
+        val hour = 3_600_000L
+        assertFalse(digestDue(9, 0, hour, 10, 6))
+        assertTrue(digestDue(10, 0, hour, 10, 6))
+        assertFalse(digestDue(0, 0, 7 * hour, 10, 6))
+        assertTrue(digestDue(1, 0, 6 * hour, 10, 6))
+        assertFalse(digestDue(1, 0, 6 * hour - 1, 10, 6))
+    }
+
     @Test fun pausedCategoryBeatsManualRemoval() {
         val remove = Rule("r", personal, "ads", Action.REMOVE, false, 0)
         assertEquals(Action.KEEP, resolve(personal, "ads", Action.REMOVE, listOf(remove), setOf("category:ads")).action)

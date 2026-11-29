@@ -9,6 +9,8 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.room.Room
 import androidx.room.withTransaction
@@ -23,12 +25,17 @@ import io.github.taehunkim.soriche.settings.Configuration
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.TimeUnit
 
 internal const val DAY = 86_400_000L
 internal val SoricheApp.preferences by preferencesDataStore(name = "interface")
+/** Time of the last posted removal summary; removals after it are pending. */
+internal val digestSince = longPreferencesKey("digest_since")
+/** Extra on the summary's intent: open the archive filtered to removed notifications. */
+internal const val OPEN_REMOVED = "io.github.taehunkim.soriche.OPEN_REMOVED"
 
 class SoricheApp : Application() {
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -73,6 +80,8 @@ class SoricheApp : Application() {
                     policyVersion = config.version
                     admittedPackages = config.admitted()
                     dao.failPendingRemovals()
+                    // Start the summary cursor at first launch so removals from before this feature are not summarised.
+                    if (preferences.data.first()[digestSince] == null) preferences.edit { it[digestSince] = System.currentTimeMillis() }
                     prune()
                     assets.pruneOrphans(dao.snapshots())
                 }
@@ -218,6 +227,7 @@ class SoricheApp : Application() {
                     dao.event(Observation(life = row.life, revision = row.revision, at = event.at, kind = kind, reason = event.reason))
                     if (row.result == "REMOVE_REQUESTED") dao.put(row.copy(result = if (kind == "SELF_DISMISSED") "REMOVED" else "KEPT"))
                 }
+                if (row.result == "REMOVE_REQUESTED" && kind == "SELF_DISMISSED") maybeDigest()
             }
         }
     }
@@ -375,22 +385,61 @@ class SoricheApp : Application() {
 
     internal fun ruleNotice() = post("history", "rule-update", getString(R.string.rule_update), getString(R.string.history))
 
-    private fun post(channel: String, tag: String, title: String, body: String): Boolean = runCatching {
+    /** Caller holds [gate]. Posts a removal summary when one is due; the cursor moves only when it was shown. */
+    internal suspend fun maybeDigest(now: Long = System.currentTimeMillis()) {
+        val config = configuration()
+        if (!config.digest) return
+        val since = preferences.data.first()[digestSince] ?: run {
+            preferences.edit { it[digestSince] = now }
+            return
+        }
+        val removed = dao.removedSince(since)
+        if (!digestDue(removed.size, since, now, config.digestCount, config.digestHours)) return
+        if (postDigest(removed, config)) preferences.edit { it[digestSince] = now }
+    }
+
+    private fun postDigest(removed: List<Snapshot>, config: Configuration): Boolean {
+        val names = config.categories.map { it.localizedDefaults(this) }.associate { it.id to it.name }
+        val groups = removed.groupBy { it.appLabel to names[it.displayCategory] }.entries.sortedByDescending { it.value.size }
+        val counts = groups.take(4).map { (key, rows) ->
+            getString(R.string.digest_group, listOfNotNull(key.first, key.second).joinToString(" · "), rows.size)
+        } + listOfNotNull(groups.size.minus(4).takeIf { it > 0 }?.let { getString(R.string.digest_more, it) })
+        val lines = counts + removed.take(3).map { it.title.ifBlank { it.body }.ifBlank { it.appLabel } }
+        val title = resources.getQuantityString(R.plurals.digest_title, removed.size, removed.size)
+        val open = Intent(this, MainActivity::class.java).putExtra(OPEN_REMOVED, true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        // Collapsed: the counts only. Expanded: counts and the latest titles, one per line.
+        return post("digest", "removal-digest", title, counts.joinToString(", "),
+            style = Notification.InboxStyle().setBigContentTitle(title).also { style -> lines.forEach(style::addLine) },
+            publicTitle = title, open = open)
+    }
+
+    private fun post(
+        channel: String, tag: String, title: String, body: String,
+        style: Notification.Style = Notification.BigTextStyle().bigText(body),
+        publicTitle: String? = null, open: Intent = Intent(this, MainActivity::class.java),
+    ): Boolean = runCatching {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(channel, getString(when (channel) {
             "history" -> R.string.history
             "replay" -> R.string.replay
+            "digest" -> R.string.digest_channel
             else -> R.string.reminders
-        }), NotificationManager.IMPORTANCE_DEFAULT))
+        }), if (channel == "digest") NotificationManager.IMPORTANCE_LOW else NotificationManager.IMPORTANCE_DEFAULT))
         val permissionDenied = Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         if (permissionDenied || !manager.areNotificationsEnabled() ||
             manager.getNotificationChannel(channel).importance == NotificationManager.IMPORTANCE_NONE) false
         else {
-            val intent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+            val intent = PendingIntent.getActivity(this, tag.hashCode(), open,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val public = publicTitle?.let {
+                Notification.Builder(this, channel).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(it).build()
+            }
             manager.notify(tag, 1, Notification.Builder(this, channel)
                 .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(title).setContentText(body)
-                .setStyle(Notification.BigTextStyle().bigText(body)).setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setStyle(style).setVisibility(Notification.VISIBILITY_PRIVATE)
+                .apply { public?.let(::setPublicVersion) }
                 .setContentIntent(intent).setAutoCancel(true).build())
             true
         }

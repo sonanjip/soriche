@@ -31,6 +31,8 @@ To correct a category, open an archived notification and choose **Change categor
 
 Classification compares the notification text (app name, title, body, conversation) against every category except **Other** and picks the highest score. When no category reaches 0.50 the result is marked uncertain, filed under **Other**, and the original is kept. For chat notifications, the app's own group-conversation flag decides between **Personal messages** and **Group messages**. With the default decision model (mDeBERTa NLI), ads are recognized reliably when they carry an ad label such as Korean "(광고)" or "(Ad)"; English ads without a label often stay uncertain.
 
+**Removal summary** (on by default, **Settings**): when Soriche has removed 10 notifications, or 6 hours have passed with at least one removal, it posts one quiet summary with counts per app and category and the latest titles. Tapping it opens the archive filtered to automatically removed notifications, where you can mark a mistake as wrongly removed. Both limits are adjustable; timing is approximate.
+
 **Settings → Battery** (also in the setup guide) shows whether Soriche and OndolSaem are excluded from battery optimization. Excluding both is recommended so archiving, classification, and cleanup are not delayed in the background. On Galaxy, also add both to **Never sleeping apps**.
 
 ## About the name

@@ -29,11 +29,22 @@ import java.util.Date
 import java.util.UUID
 
 @Composable
-internal fun ArchiveList(app: SoricheApp, config: Configuration, records: List<Snapshot>, select: (String) -> Unit) {
+internal fun ArchiveList(
+    app: SoricheApp, config: Configuration, records: List<Snapshot>, openRemoved: Int = 0, select: (String) -> Unit,
+) {
     var query by remember { mutableStateOf("") }
     var source by remember { mutableStateOf<String?>(null) }
     var category by remember { mutableStateOf<String?>(null) }
     var outcome by remember { mutableStateOf<String?>(null) }
+    // Opened from a removal summary: show exactly the removed notifications.
+    LaunchedEffect(openRemoved) {
+        if (openRemoved > 0) {
+            query = ""
+            source = null
+            category = null
+            outcome = "REMOVED"
+        }
+    }
     val all = stringResource(R.string.all)
     val apps = remember(records) { records.distinctBy { it.identity }.associate { it.identity to it.appLabel } }
     val outcomes = remember(records) { records.map { it.result }.distinct().sorted() }

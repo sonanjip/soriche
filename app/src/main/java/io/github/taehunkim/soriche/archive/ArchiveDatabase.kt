@@ -90,6 +90,12 @@ interface ArchiveDao {
     @Query("SELECT * FROM snapshots") suspend fun snapshots(): List<Snapshot>
     @Query("SELECT * FROM snapshots WHERE `key` = :key") suspend fun snapshotsByKey(key: String): List<Snapshot>
     @Query("SELECT * FROM snapshots WHERE life = :life") suspend fun snapshot(life: String): Snapshot?
+    /** Notifications Soriche removed (Android confirmed the cancel) after [since], newest first. */
+    @Query("""
+        SELECT * FROM snapshots WHERE result = 'REMOVED' AND life IN
+            (SELECT life FROM events WHERE kind = 'SELF_DISMISSED' AND at > :since)
+        ORDER BY capturedAt DESC
+    """) suspend fun removedSince(since: Long): List<Snapshot>
     @Upsert suspend fun put(snapshot: Snapshot)
     @Query("DELETE FROM snapshots WHERE life = :life") suspend fun delete(life: String)
     @Query("DELETE FROM snapshots") suspend fun clear()
