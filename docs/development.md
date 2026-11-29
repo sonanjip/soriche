@@ -26,7 +26,7 @@ adb shell am broadcast -f 32 -n io.github.taehunkim.soriche.demo.shop/io.github.
     --ei id 1 --es channel promo --es title "'(광고) 주말 특가'" --es text "'전 품목 할인'"
 ```
 
-`--ei cancel <id>` removes one. Each notification gets its own group so Android does not bundle them. `docs/images/demo.gif` was recorded on the emulator with real OndolSaem models (`nli-mdeberta-v3-w8`, `chat-gemma4-e2b`): about 20 ads were posted and swiped away one by one, then the first-capture time in the `learning` table was moved back two days and the screen stayed off while charging so the idle learning pass could run.
+`--ei cancel <id>` removes one; `--es sender NAME` (with `--ez group true` for a group chat titled by `title`) posts a MessagingStyle chat. Each notification gets its own group so Soriche never sees an Android-made summary for them, though Android 16 may still bundle them visually in the shade. `docs/images/demo.gif` was recorded on the emulator with real OndolSaem models (`nli-mdeberta-v3-w8`, `chat-gemma4-e2b`): the app ran in English, about 20 "(Ad)" notifications were posted and swiped away one by one (mDeBERTa NLI rarely labels English ads without an ad label), then the first-capture time in the `learning` table was moved back two days and the screen stayed off while charging so the idle learning pass could run.
 
 ## Architecture
 

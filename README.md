@@ -7,7 +7,7 @@
 Soriche archives notifications from selected Android apps and uses OndolSaem to classify them on the device. It starts in observation mode. Automatic cleanup can keep an original, archive and remove it, or keep it and post one additional notification. Cleanup acts after Android posts the original.
 
 <p>
-<img src="docs/images/demo.gif" width="260" alt="Notifications are classified on the phone; after ads from one app are swiped away repeatedly, the on-device LLM learns a rule and the next ad is archived and removed automatically">
+<img src="docs/images/demo.gif" width="260" alt="Chats, an order update and an ad are classified on the phone; after the shop's ads are swiped away repeatedly, the on-device LLM learns a rule and the next ad is archived and removed automatically">
 </p>
 
 On first launch, Soriche opens a setup guide. You can reopen it in **Settings**. The theme follows Android, and **Settings → Language** lets you follow the system or pick English or Korean. Screenshots and screen recording are available by default. Enabling the optional archive lock blocks both inside Soriche.
@@ -28,7 +28,7 @@ To correct a category, open an archived notification and choose **Change categor
 
 **Settings → Test decision model** sends a short sample to OndolSaem. The archive shows when a notification was protected, when classification failed, and when the model answered without a confident category.
 
-Classification compares the notification text (app name, title, body, conversation) against every category except **Other** and picks the highest score. When no category reaches 0.50 the result is marked uncertain, filed under **Other**, and the original is kept. For chat notifications, the app's own group-conversation flag decides between **Personal messages** and **Group messages**.
+Classification compares the notification text (app name, title, body, conversation) against every category except **Other** and picks the highest score. When no category reaches 0.50 the result is marked uncertain, filed under **Other**, and the original is kept. For chat notifications, the app's own group-conversation flag decides between **Personal messages** and **Group messages**. With the default decision model (mDeBERTa NLI), ads are recognized reliably when they carry an ad label such as Korean "(광고)" or "(Ad)"; English ads without a label often stay uncertain.
 
 **Settings → Battery** (also in the setup guide) shows whether Soriche and OndolSaem are excluded from battery optimization. Excluding both is recommended so archiving, classification, and cleanup are not delayed in the background. On Galaxy, also add both to **Never sleeping apps**.
 
