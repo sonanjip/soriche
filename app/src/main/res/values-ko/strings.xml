@@ -195,4 +195,27 @@
     <plurals name="digest_title">
         <item quantity="other">소리체가 알림 %1$d개를 정리했습니다</item>
     </plurals>
+    <string name="rule_app_condition">앱: %1$s</string>
+    <string name="rule_category_condition">AI 분류 카테고리: %1$s</string>
+    <string name="rule_keyword_condition">포함 문구: %1$s</string>
+    <string name="defer_classification">충전 중 유휴 시간에 AI 분류</string>
+    <string name="defer_classification_help">카테고리와 무관한 수동 규칙은 즉시 적용합니다. 그 밖의 알림은 유지하고 충전 중 유휴 시간에 보관함에서 분류합니다.</string>
+    <string name="ai_pending">AI 분류 대기</string>
+    <string name="ai_classified">나중에 분류됨</string>
+    <string name="auto_default">학습한 카테고리 기본 동작 자동 적용</string>
+    <string name="auto_default_help">끄면 전체 카테고리에 적용할 변경을 확인한 뒤 적용합니다. 설정은 이후 제안부터 적용됩니다.</string>
+    <string name="default_proposal">%1$s 기본 동작 제안: %2$s → %3$s</string>
+    <string name="learning_evidence">알림 %1$d개 · 개별 삭제 %2$d개 · 클릭 %3$d개</string>
+    <string name="learning_evidence_unavailable">이전 규칙의 학습 근거는 저장되어 있지 않습니다.</string>
+    <string name="apply_proposal">적용</string>
+    <string name="reject_proposal">거절</string>
+    <string name="default_proposal_expired">근거나 설정이 변경되어 이 제안을 적용할 수 없습니다.</string>
+    <string name="learned_default">학습된 기본 동작: %1$s</string>
+    <string name="learned_default_inactive">현재 모델 또는 관리 앱에서는 학습된 기본 동작이 적용되지 않습니다.</string>
+    <string name="learned_model_inactive">현재 분류 모델에서는 적용되지 않습니다.</string>
+    <string name="rule_all_categories">모든 카테고리, AI 분류 조건 없음</string>
+    <string name="suggested_scope">%1$s · AI 분류 %2$s · %3$s · 관찰 %4$d건</string>
+    <string name="rule_order_value">순서 %1$d</string>
+    <string name="learned_model_unknown">현재 분류 모델을 확인할 수 없습니다.</string>
+    <string name="run_unchanged">최근 학습에서 현재 규칙을 유지함</string>
 </resources>

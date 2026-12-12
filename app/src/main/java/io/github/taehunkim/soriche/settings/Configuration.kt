@@ -4,12 +4,22 @@ import io.github.taehunkim.soriche.rules.*
 import org.json.JSONArray
 import org.json.JSONObject
 
+data class DefaultChange(
+    val category: String, val action: Action, val previousAction: Action, val model: String,
+    val managed: Set<AppIdentity>, val supporting: Set<AppIdentity>, val count: Int, val dismissed: Int, val opened: Int,
+    val fromAction: Action = previousAction, val invalidated: Boolean = false,
+)
+
 data class Configuration(
     val version: Long = 0,
     val exceptionVersion: Long = 0,
     val automatic: Boolean = false,
     val collecting: Boolean = true,
     val learning: Boolean = true,
+    val deferClassification: Boolean = false,
+    val autoApplyDefaults: Boolean = false,
+    val defaultChanges: List<DefaultChange> = emptyList(),
+    val defaultProposals: List<DefaultChange> = emptyList(),
     val retentionDays: Int = 7,
     val managed: Set<AppIdentity> = emptySet(),
     val keywords: List<Keyword> = emptyList(),
@@ -25,9 +35,16 @@ data class Configuration(
     fun exception(identity: AppIdentity, fields: List<String>): String? =
         keywords.firstOrNull { it.matches(identity, fields) }?.let { "keyword:${it.id}" }
 
+    fun defaultAction(category: Category, model: String): Action = defaultChanges.firstOrNull {
+        it.category == category.id && !it.invalidated && it.model == model && it.managed == managed && it.previousAction == category.action
+    }?.action ?: category.action
+
     fun json(): String = JSONObject()
         .put("version", version).put("exceptionVersion", exceptionVersion)
         .put("automatic", automatic).put("collecting", collecting).put("learning", learning)
+        .put("deferClassification", deferClassification).put("autoApplyDefaults", autoApplyDefaults)
+        .put("defaultChanges", JSONArray(defaultChanges.map(DefaultChange::json)))
+        .put("defaultProposals", JSONArray(defaultProposals.map(DefaultChange::json)))
         .put("retention", retentionDays).put("managed", JSONArray(managed.map { it.key }))
         .put("apps", JSONArray())
         .put("keywords", JSONArray(keywords.map { kw ->
@@ -53,6 +70,10 @@ data class Configuration(
                 automatic = obj.getBoolean("automatic"),
                 collecting = obj.getBoolean("collecting"),
                 learning = obj.getBoolean("learning"),
+                deferClassification = obj.optBoolean("deferClassification", false),
+                autoApplyDefaults = obj.optBoolean("autoApplyDefaults", false),
+                defaultChanges = obj.optJSONArray("defaultChanges")?.objects()?.map(::readDefaultChange).orEmpty(),
+                defaultProposals = obj.optJSONArray("defaultProposals")?.objects()?.map(::readDefaultChange).orEmpty(),
                 retentionDays = obj.getInt("retention"),
                 managed = obj.getJSONArray("managed").strings().map(AppIdentity::parse).toSet() - formerExceptions,
                 keywords = obj.getJSONArray("keywords").objects().map {
@@ -80,9 +101,28 @@ fun JSONObject.stringOrNull(key: String): String? = if (isNull(key)) null else g
 
 private fun Rule.json() = JSONObject().put("id", id).put("app", app?.key).put("category", category)
     .put("action", action.name).put("learned", learned).put("order", order).put("pinned", pinned).put("contains", contains).put("model", model)
+    .put("evidenceCount", evidenceCount).put("dismissedCount", dismissedCount).put("openedCount", openedCount).put("learnedAt", learnedAt)
 
 private fun readRule(obj: JSONObject) = Rule(
     obj.getString("id"), obj.stringOrNull("app")?.let(AppIdentity::parse), obj.stringOrNull("category"),
     Action.valueOf(obj.getString("action")), obj.getBoolean("learned"), obj.getInt("order"),
     obj.getBoolean("pinned"), obj.stringOrNull("contains"), obj.stringOrNull("model"),
+    obj.optIntOrNull("evidenceCount"), obj.optIntOrNull("dismissedCount"), obj.optIntOrNull("openedCount"),
+    if (obj.isNull("learnedAt")) null else obj.getLong("learnedAt"),
+)
+
+private fun JSONObject.optIntOrNull(key: String): Int? = if (isNull(key)) null else getInt(key)
+
+private fun DefaultChange.json() = JSONObject().put("category", category).put("action", action.name)
+    .put("previousAction", previousAction.name).put("model", model)
+    .put("managed", JSONArray(managed.map(AppIdentity::key).sorted()))
+    .put("supporting", JSONArray(supporting.map(AppIdentity::key).sorted()))
+    .put("count", count).put("dismissed", dismissed).put("opened", opened).put("fromAction", fromAction.name).put("invalidated", invalidated)
+
+private fun readDefaultChange(obj: JSONObject) = DefaultChange(
+    obj.getString("category"), Action.valueOf(obj.getString("action")), Action.valueOf(obj.getString("previousAction")),
+    obj.getString("model"), obj.getJSONArray("managed").strings().map(AppIdentity::parse).toSet(),
+    obj.getJSONArray("supporting").strings().map(AppIdentity::parse).toSet(),
+    obj.getInt("count"), obj.getInt("dismissed"), obj.getInt("opened"),
+    Action.valueOf(obj.optString("fromAction", obj.getString("previousAction"))), obj.optBoolean("invalidated", false),
 )

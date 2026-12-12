@@ -72,10 +72,10 @@ internal val Action.label get() = when (this) {
 }
 
 /** "App name · profile N" for a rule's app; the package name when the app is gone. */
-@Composable internal fun appName(app: AppIdentity): String {
+@Composable internal fun appName(app: AppIdentity, showProfile: Boolean = true): String {
     val pm = LocalContext.current.packageManager
     val label = remember(app) {
         runCatching { pm.getApplicationLabel(pm.getApplicationInfo(app.pkg, 0)).toString() }.getOrDefault(app.pkg)
     }
-    return stringResource(R.string.cohort, label, app.profile)
+    return if (showProfile) stringResource(R.string.cohort, label, app.profile) else label
 }

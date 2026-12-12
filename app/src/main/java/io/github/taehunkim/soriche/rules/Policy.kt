@@ -24,6 +24,7 @@ data class Category(val id: String, val name: String, val description: String, v
 data class Rule(
     val id: String, val app: AppIdentity?, val category: String?, val action: Action,
     val learned: Boolean, val order: Int, val pinned: Boolean = false, val contains: String? = null, val model: String? = null,
+    val evidenceCount: Int? = null, val dismissedCount: Int? = null, val openedCount: Int? = null, val learnedAt: Long? = null,
 ) {
     val scopeKey get() = scopeKey(app?.key, category)
 
@@ -48,6 +49,18 @@ fun resolve(
         .firstOrNull()
     if (selected != null) return Choice(selected.action, selected.id)
     return Choice(fallback, id)
+}
+
+/** Resolve a manual decision only when every possible category gives the same result. */
+internal fun categoryIndependentManualChoice(
+    app: AppIdentity, categories: List<Category>, rules: List<Rule>, paused: Set<String>, fields: List<String>,
+): Choice? {
+    val manual = rules.filter { !it.learned || it.id in paused }
+    val possibilities = categories.map { category ->
+        resolve(app, category.id, Action.KEEP, manual, paused, fields)
+    }
+    val choice = possibilities.firstOrNull() ?: return null
+    return choice.takeIf { it.rule.startsWith("category:").not() && possibilities.all { candidate -> candidate == it } }
 }
 
 /** Id of the built-in fallback category: never scored; uncertain notifications are filed under it and kept. */

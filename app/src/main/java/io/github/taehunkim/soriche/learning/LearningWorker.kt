@@ -35,6 +35,27 @@ class RetentionWorker(context: Context, params: WorkerParameters) : CoroutineWor
     }
 }
 
+class DeferredClassificationWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val app = applicationContext as SoricheApp
+        return try {
+            coroutineScope {
+                val work = async { app.classifyDeferred { app.idle.isIdle(IdlePreset.NORMAL) } }
+                val watcher = launch {
+                    while (work.isActive) {
+                        if (!app.idle.isIdle(IdlePreset.NORMAL)) { work.cancel(); break }
+                        delay(1_000)
+                    }
+                }
+                try { work.await() } catch (e: CancellationException) { currentCoroutineContext().ensureActive() }
+                finally { watcher.cancel() }
+            }
+            Result.success()
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { Result.retry() }
+    }
+}
+
 class LearningWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     private val app get() = applicationContext as SoricheApp
     private val dao get() = app.dao
@@ -79,19 +100,23 @@ class LearningWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val now = System.currentTimeMillis()
         val decisionModel = withTimeout(15_000) { app.models.decisionModel() }
         val batch = app.gate.withLock {
-            val config = app.configuration()
+            val config = app.invalidateModelDefaults(app.configuration(), decisionModel)
             val run = dao.run() ?: return
             if (!config.learning || !idle() || run.firstCapture == 0L || now - run.firstCapture < DAY) return
             val rows = eligible(config, decisionModel, now)
             val processed = JSONObject(run.processed)
             fun fresh(sample: Sample) = sample.id > maxOf(run.cursor, processed.optLong(scopeKey(sample.identity, sample.category)))
+            fun select(boundary: Long) = rows.filter { it.id <= boundary }.groupBy { it.identity to it.category }
+                .filterValues { history -> history.count(::fresh) >= 20 }
+                .minByOrNull { (_, history) -> history.first(::fresh).id }
+            // Retry an interrupted batch at its original boundary, then include newer events if it is no longer eligible.
             var boundary = run.boundary.takeIf { it > run.cursor } ?: dao.lastEvent()
-            if (rows.count { it.id <= boundary && fresh(it) } < 20) boundary = dao.lastEvent()
-            if (rows.count { it.id <= boundary && fresh(it) } < 20) return
-            // Process one eligible cohort per pass so unreviewed cohorts retain their evidence.
-            val groups = rows.filter { it.id <= boundary }.groupBy { it.identity to it.category }
-                .filterValues { it.size >= 20 && it.any(::fresh) }
-            val selected = groups.minByOrNull { (_, history) -> history.first(::fresh).id } ?: return
+            var selected = select(boundary)
+            if (selected == null) {
+                boundary = dao.lastEvent()
+                selected = select(boundary)
+            }
+            selected ?: return
             val pending = run.copy(boundary = boundary, status = "RUNNING", proposal = "")
             dao.run(pending)
             val corrections = dao.snapshots().asSequence().filter { row ->
@@ -139,19 +164,38 @@ class LearningWorker(context: Context, params: WorkerParameters) : CoroutineWork
             app.db.withTransaction {
                 if (!idle()) return@withTransaction
                 if (decision != null) {
-                    val next = app.change(config, applicationContext.getString(R.string.learned_reason),
+                    val existing = config.rules.firstOrNull { it.id == decision.id }
+                    val category = config.categories.first { it.id == decision.category }
+                    val matchesDefault = decision.action == config.defaultAction(category, latestModel)
+                    val next = if (matchesDefault && existing == null) config
+                    else if (!matchesDefault && existing != null && existing.action == decision.action && existing.model == decision.model) config
+                    else app.change(config, applicationContext.getString(R.string.learned_reason),
                         proposal!!.count, unread = true) { current ->
-                        current.copy(rules = current.rules.filterNot { it.id == decision.id } + decision)
+                        current.copy(rules = current.rules.filterNot { it.id == decision.id } + if (matchesDefault) emptyList() else listOf(decision))
                     }
                     updated = next != config
+                    val candidate = defaultCandidate(next, decision.category!!, decision.action, latestModel, rows, dao.snapshots())
+                    if (candidate != null && next.defaultChanges.none { it.category == candidate.category && it.action == candidate.action && !it.invalidated && it.model == candidate.model && it.managed == candidate.managed && it.previousAction == candidate.previousAction }) {
+                        if (next.autoApplyDefaults) {
+                            val applied = app.change(next, applicationContext.getString(R.string.learned_reason), candidate.count, unread = true) {
+                                it.copy(defaultChanges = it.defaultChanges.filterNot { old -> old.category == candidate.category } +
+                                    if (candidate.action == candidate.previousAction) emptyList() else listOf(candidate),
+                                    defaultProposals = it.defaultProposals.filterNot { old -> old.category == candidate.category })
+                            }
+                            updated = updated || applied != next
+                        } else {
+                            app.change(next) { current -> current.copy(defaultProposals =
+                                current.defaultProposals.filterNot { it.category == candidate.category } + candidate) }
+                        }
+                    }
                 }
-                dao.run(nextRun)
+                dao.run(if (decision != null && !updated) nextRun.copy(status = "UNCHANGED") else nextRun)
             }
         }
         if (updated) app.ruleNotice()
     }
 
-    private suspend fun eligible(config: Configuration, model: String, now: Long): List<Sample> =
+    internal suspend fun eligible(config: Configuration, model: String, now: Long): List<Sample> =
         dao.samples(now - 30 * DAY).filter {
             val app = AppIdentity.parse(it.identity)
             val fields = listOf(it.title, it.body) + JSONArray(it.conversation).objects().map { msg -> msg.getString("text") }
@@ -205,8 +249,11 @@ class LearningWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 (it.app == null || it.app == identity) && (it.category == null || it.category == category.id)
         }
         if (conflicts) return null
-        val rule = existing?.copy(action = proposal.action, model = model)
-            ?: Rule(UUID.randomUUID().toString(), identity, category.id, proposal.action, true, config.rules.size, model = model)
+        val evidence = rows.filter { it.identity == proposal.identity && it.category == proposal.category }
+        val rule = (existing ?: Rule(UUID.randomUUID().toString(), identity, category.id, proposal.action, true, config.rules.size))
+            .copy(action = proposal.action, model = model, evidenceCount = evidence.size,
+                dismissedCount = evidence.count { it.kind == "USER_DISMISSED" },
+                openedCount = evidence.count { it.kind == "CLICK_REMOVED" }, learnedAt = System.currentTimeMillis())
         val candidate = config.rules.filterNot { it.id == rule.id } + rule
         if (proposal.action == Action.REMOVE && records.any { row ->
                 row.app == identity && row.category == category.id &&

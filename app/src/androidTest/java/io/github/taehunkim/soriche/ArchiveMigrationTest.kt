@@ -6,6 +6,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.taehunkim.soriche.archive.ArchiveDatabase
 import io.github.taehunkim.soriche.archive.archiveMigration1To2
 import io.github.taehunkim.soriche.archive.archiveMigration2To3
+import io.github.taehunkim.soriche.archive.archiveMigration3To4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -60,6 +61,26 @@ class ArchiveMigrationTest {
                 assertEquals("groups", row.getString(1))
                 assertEquals(5L, row.getLong(2))
                 assertTrue(row.isNull(3))
+            }
+        }
+    }
+    @Test fun v3ArchiveDefaultsToNoPendingClassification() {
+        val file = "archive-migration-test-4"
+        helper.createDatabase(file, 3).use {
+            it.execSQL("""
+                INSERT INTO snapshots
+                (life,revision,`key`,identity,appLabel,postedAt,capturedAt,title,body,conversation,buttons,format,
+                progressMax,indeterminate,assetsIncomplete,protected,settingsVersion,exceptionVersion,
+                result,feedback,reminded,observedFromPost)
+                VALUES ('sample',1,'key','0:sample.mail','Mail',1,1,'Title','Body','[]','[]','text',
+                0,0,0,0,0,0,'KEPT',0,0,1)
+            """.trimIndent())
+        }
+        helper.runMigrationsAndValidate(file, 4, true, archiveMigration3To4).use {
+            it.query("SELECT title, aiPending FROM snapshots WHERE life = 'sample'").use { row ->
+                assertTrue(row.moveToFirst())
+                assertEquals("Title", row.getString(0))
+                assertEquals(0, row.getInt(1))
             }
         }
     }

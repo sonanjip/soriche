@@ -198,4 +198,27 @@
         <item quantity="one">Soriche removed %1$d notification</item>
         <item quantity="other">Soriche removed %1$d notifications</item>
     </plurals>
+    <string name="rule_app_condition">App: %1$s</string>
+    <string name="rule_category_condition">AI category: %1$s</string>
+    <string name="rule_keyword_condition">Text contains: %1$s</string>
+    <string name="defer_classification">Classify AI notifications while charging and idle</string>
+    <string name="defer_classification_help">Manual rules that do not depend on a category apply immediately. Other notifications stay visible and are classified in the archive while charging and idle.</string>
+    <string name="ai_pending">Waiting for AI classification</string>
+    <string name="ai_classified">Classified later</string>
+    <string name="auto_default">Apply learned category defaults automatically</string>
+    <string name="auto_default_help">When off, review category-wide changes before applying. This setting applies to future proposals.</string>
+    <string name="default_proposal">Suggested default for %1$s: %2$s → %3$s</string>
+    <string name="learning_evidence">%1$d notifications · %2$d dismissed · %3$d opened</string>
+    <string name="learning_evidence_unavailable">Evidence details are unavailable for this older rule.</string>
+    <string name="apply_proposal">Apply</string>
+    <string name="reject_proposal">Dismiss</string>
+    <string name="default_proposal_expired">The evidence or settings changed. This proposal can no longer be applied.</string>
+    <string name="learned_default">Learned default: %1$s</string>
+    <string name="learned_default_inactive">Learned default is inactive for the current model or managed apps.</string>
+    <string name="learned_model_inactive">Inactive for the current decision model.</string>
+    <string name="rule_all_categories">All categories, no AI condition</string>
+    <string name="suggested_scope">%1$s · AI category %2$s · %3$s · %4$d observations</string>
+    <string name="rule_order_value">Order %1$d</string>
+    <string name="learned_model_unknown">The decision model could not be checked.</string>
+    <string name="run_unchanged">Latest learning confirmed the current rule</string>
 </resources>

@@ -45,6 +45,14 @@ internal fun SettingsPanel(
                 mutate { app.edit { it.copy(digestHours = h) } }
             }
         }
+        Toggle(stringResource(R.string.defer_classification), config.deferClassification) { v ->
+            mutate { app.edit { it.copy(deferClassification = v) } }
+        }
+        Text(stringResource(R.string.defer_classification_help))
+        Toggle(stringResource(R.string.auto_default), config.autoApplyDefaults) { v ->
+            mutate { app.edit { it.copy(autoApplyDefaults = v) } }
+        }
+        Text(stringResource(R.string.auto_default_help))
         Toggle(stringResource(R.string.learning), config.learning) { v -> mutate { app.edit { it.copy(learning = v) } } }
         Toggle(stringResource(R.string.lock), locked, lock)
         if (locked) Text(stringResource(R.string.lock_capture_help))

@@ -130,6 +130,7 @@ internal fun ArchiveDetail(app: SoricheApp, config: Configuration, row: Snapshot
         }
         if (row.assetsIncomplete) Text(stringResource(R.string.asset_missing))
         Text(outcomeLabel(row.result))
+        if (row.aiPending && row.result != "AI_PENDING") Text(stringResource(R.string.ai_pending))
         if (!row.observedFromPost) Text(stringResource(R.string.observation_gap))
         val categoryLabel = config.categories.find { it.id == row.displayCategory }?.name
             ?: stringResource(R.string.classification_unassigned)
@@ -229,6 +230,8 @@ private fun outcomeLabel(result: String): String = when (result) {
     "OBSERVED_KEEP", "OBSERVED_REMOVE", "OBSERVED_REMIND" ->
         stringResource(R.string.observed, stringResource(Action.valueOf(result.removePrefix("OBSERVED_")).label))
     else -> stringResource(when (result) {
+        "AI_PENDING" -> R.string.ai_pending
+        "AI_CLASSIFIED" -> R.string.ai_classified
         "ASSET_ERROR" -> R.string.asset_missing
         "SYSTEM_PROTECTED" -> R.string.system_protected
         "EXCEPTION" -> R.string.exception

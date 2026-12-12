@@ -15,6 +15,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import androidx.room.Room
 import androidx.room.withTransaction
 import androidx.work.*
+import io.github.taehunkim.ondolsaem.sdk.IdlePreset
 import io.github.taehunkim.ondolsaem.sdk.IdleState
 import io.github.taehunkim.ondolsaem.sdk.OndolSaemClient
 import io.github.taehunkim.soriche.archive.*
@@ -22,6 +23,9 @@ import io.github.taehunkim.soriche.capture.*
 import io.github.taehunkim.soriche.learning.*
 import io.github.taehunkim.soriche.rules.*
 import io.github.taehunkim.soriche.settings.Configuration
+import io.github.taehunkim.soriche.settings.DefaultChange
+import io.github.taehunkim.soriche.settings.objects
+import org.json.JSONArray
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,7 +45,7 @@ class SoricheApp : Application() {
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     internal val gate = Mutex()
     internal val db by lazy { Room.databaseBuilder(this, ArchiveDatabase::class.java, "archive")
-        .addMigrations(archiveMigration1To2, archiveMigration2To3).build() }
+        .addMigrations(archiveMigration1To2, archiveMigration2To3, archiveMigration3To4).build() }
     internal val dao get() = db.dao()
     internal val assets by lazy { Assets(this) }
     internal val client by lazy { OndolSaemClient(this) }
@@ -93,6 +97,9 @@ class SoricheApp : Application() {
         work.enqueueUniquePeriodicWork("learn", ExistingPeriodicWorkPolicy.KEEP,
             PeriodicWorkRequestBuilder<LearningWorker>(15, TimeUnit.MINUTES)
                 .setConstraints(Constraints.Builder().setRequiresCharging(true).build()).build())
+        work.enqueueUniquePeriodicWork("deferred-classification", ExistingPeriodicWorkPolicy.KEEP,
+            PeriodicWorkRequestBuilder<DeferredClassificationWorker>(15, TimeUnit.MINUTES)
+                .setConstraints(Constraints.Builder().setRequiresCharging(true).build()).build())
         work.enqueueUniquePeriodicWork("retention", ExistingPeriodicWorkPolicy.KEEP,
             PeriodicWorkRequestBuilder<RetentionWorker>(1, TimeUnit.HOURS).build())
     }
@@ -118,7 +125,10 @@ class SoricheApp : Application() {
         old: Configuration, reason: String? = null, affected: Int = 0, unread: Boolean = false,
         transform: (Configuration) -> Configuration,
     ): Configuration {
-        val edited = transform(old)
+        val requested = transform(old)
+        val edited = if (requested.managed != old.managed) requested.copy(
+            defaultChanges = requested.defaultChanges.map { it.copy(invalidated = true) }, defaultProposals = emptyList())
+            else requested
         if (edited == old) return old
         val exceptionsChanged = edited.keywords != old.keywords
         val next = edited.copy(version = old.version + 1,
@@ -139,15 +149,53 @@ class SoricheApp : Application() {
         return next
     }
 
-    private fun Configuration.historyJson() = Configuration(categories = categories, rules = rules).json()
+    // Caller holds gate. Once a different model is observed, old learned defaults require new evidence.
+    internal suspend fun invalidateModelDefaults(config: Configuration, model: String): Configuration {
+        if (config.defaultChanges.none { !it.invalidated && it.model != model }) return config
+        return change(config) { current -> current.copy(
+            defaultChanges = current.defaultChanges.map { if (it.model != model) it.copy(invalidated = true) else it },
+            defaultProposals = current.defaultProposals.filter { it.model == model }) }
+    }
+
+    internal suspend fun observeDecisionModel(model: String) = gate.withLock {
+        invalidateModelDefaults(configuration(), model)
+    }
+
+    private fun Configuration.historyJson() = Configuration(categories = categories, rules = rules, paused = paused, defaultChanges = defaultChanges).json()
 
     internal suspend fun rollback(version: Long) = gate.withLock {
         val prior = dao.version(version)?.let { Configuration.read(it.configuration) } ?: return@withLock
         change(configuration(), getString(R.string.rollback_reason)) { current ->
             val changedLearned = ((current.rules - prior.rules.toSet()) + (prior.rules - current.rules.toSet()))
                 .filter(Rule::learned).map(Rule::scopeKey)
-            current.copy(categories = prior.categories, rules = prior.rules,
-                learningBlocked = current.learningBlocked + changedLearned)
+            val changedDefaults = ((current.defaultChanges - prior.defaultChanges.toSet()) +
+                (prior.defaultChanges - current.defaultChanges.toSet())).map { "category:${it.category}" }
+            current.copy(categories = prior.categories, rules = prior.rules, defaultChanges = prior.defaultChanges,
+                defaultProposals = emptyList(), learningBlocked = current.learningBlocked + changedLearned + changedDefaults)
+        }
+    }
+
+    internal suspend fun reviewDefault(proposal: DefaultChange, accept: Boolean) {
+        val model = if (accept) runCatching { models.decisionModel() }.getOrNull() else null
+        gate.withLock {
+            val config = configuration()
+            if (proposal !in config.defaultProposals) return@withLock
+            val samples = dao.samples(System.currentTimeMillis() - 30 * DAY).filter { sample ->
+                val identity = AppIdentity.parse(sample.identity)
+                val fields = listOf(sample.title, sample.body) + JSONArray(sample.conversation).objects().map { it.getString("text") }
+                sample.model == model && identity in config.managed && config.exception(identity, fields) == null
+            }.distinctBy(Sample::life)
+            val valid = model != null && defaultCandidate(config, proposal.category, proposal.action, model, samples, dao.snapshots()) == proposal
+            if (accept && valid) {
+                change(config, getString(R.string.learned_reason), proposal.count, unread = true) { current ->
+                    current.copy(defaultChanges = current.defaultChanges.filterNot { it.category == proposal.category } +
+                            if (proposal.action == proposal.previousAction) emptyList() else listOf(proposal),
+                        defaultProposals = current.defaultProposals.filterNot { it.category == proposal.category })
+                }
+            } else {
+                change(config) { current -> current.copy(defaultProposals = current.defaultProposals - proposal) }
+                if (accept) notice.value = getString(R.string.default_proposal_expired)
+            }
         }
     }
 
@@ -282,9 +330,14 @@ class SoricheApp : Application() {
             assets.remove(previous?.icon)
             assets.remove(previous?.image)
             if (!content.protected && exception == null && !missing && row.correctedCategory == null &&
-                config.categories.isNotEmpty() &&
-                !infer.trySend(Inference(event, row, config)).isSuccess) {
-                notice.value = getString(R.string.queue_error)
+                config.categories.isNotEmpty()) {
+                if (config.deferClassification && !idle.isIdle(IdlePreset.NORMAL)) {
+                    val choice = categoryIndependentManualChoice(row.app, config.categories, config.rules, config.paused, row.fields)
+                    if (choice == null) dao.put(row.copy(result = "AI_PENDING", aiPending = true))
+                    else executeChoice(event, row.copy(aiPending = true), config, choice)
+                } else if (!infer.trySend(Inference(event, row, config)).isSuccess) {
+                    notice.value = getString(R.string.queue_error)
+                }
             }
         } catch (e: Exception) {
             assets.remove(icon)
@@ -301,16 +354,36 @@ class SoricheApp : Application() {
             val row = dao.snapshot(snapshot.life) ?: return
             if (row.revision != snapshot.revision || row.correctedCategory != null ||
                 configuration().version != config.version) return
+            if (config.deferClassification && !idle.isIdle(IdlePreset.NORMAL)) {
+                dao.put(row.copy(result = "AI_PENDING", aiPending = true))
+                return
+            }
             learnedCategory(row, config)
         }
         var issue: DecisionIssue? = null
-        val classified = if (knownCorrection != null) null else try { models.classify(snapshot, config.categories) }
+        var idleInterrupted = false
+        val classified = if (knownCorrection != null) null else try {
+            if (config.deferClassification) coroutineScope {
+                val work = async { models.classify(snapshot, config.categories) }
+                val watcher = launch {
+                    while (work.isActive) {
+                        if (!idle.isIdle(IdlePreset.NORMAL)) { work.cancel(); break }
+                        delay(1_000)
+                    }
+                }
+                try { work.await() } catch (e: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    idleInterrupted = true
+                    null
+                } finally { watcher.cancel() }
+            } else models.classify(snapshot, config.categories)
+        }
         catch (e: TimeoutCancellationException) { issue = DecisionIssue.from(e); null }
         catch (e: CancellationException) { throw e }
         catch (e: Exception) { issue = DecisionIssue.from(e); null }
         gate.withLock {
             val row = dao.snapshot(snapshot.life)?.takeIf { it.revision == snapshot.revision } ?: return@withLock
-            val latest = configuration()
+            val latest = classified?.model?.let { invalidateModelDefaults(configuration(), it) } ?: configuration()
             if (latest.version != config.version) {
                 val exception = latest.exception(row.app, row.fields)
                 if (row.result == "ARCHIVED") dao.put(row.copy(exceptionId = exception,
@@ -318,6 +391,10 @@ class SoricheApp : Application() {
                 return@withLock
             }
             if (row.correctedCategory != null) return@withLock
+            if (config.deferClassification && (idleInterrupted || !idle.isIdle(IdlePreset.NORMAL))) {
+                dao.put(row.copy(result = "AI_PENDING", aiPending = true))
+                return@withLock
+            }
             val corrected = learnedCategory(row, latest)
             if (corrected != null) {
                 dao.put(row.copy(category = corrected, result = "KEPT_FROM_CORRECTION"))
@@ -333,35 +410,75 @@ class SoricheApp : Application() {
                     model = classified?.model, result = issue?.name ?: "UNCERTAIN"))
                 return@withLock
             }
-            val choice = resolve(row.app, category.id, category.action, config.rules, config.paused, row.fields, classified.model)
-            val decided = row.copy(category = category.id, model = classified.model, rule = choice.rule,
-                result = if (latest.automatic) "KEPT" else "OBSERVED_${choice.action.name}")
-            dao.put(decided)
-            if (choice.action == Action.KEEP || !row.observedFromPost || System.currentTimeMillis() - event.at > 45_000L ||
-                !mayExecute(event.receivedVersion, latest.version, event.driver.current(event), !row.assetsIncomplete,
-                    latest.automatic, latest.collecting && row.app in latest.managed, latest.exception(row.app, row.fields))) return@withLock
-            when (choice.action) {
-                Action.REMOVE -> {
-                    dao.put(decided.copy(result = "REMOVE_REQUESTED"))
-                    if (!event.driver.execute(event, row, true) { false }) {
-                        dao.put(decided.copy(result = "REMOVAL_NOT_CONFIRMED"))
-                    } else scope.launch {
-                        delay(10_000)
-                        gate.withLock {
-                            val pending = dao.snapshot(row.life)
-                            if (pending?.revision == row.revision && pending.result == "REMOVE_REQUESTED") {
-                                dao.put(pending.copy(result = "REMOVAL_NOT_CONFIRMED"))
-                            }
+            val choice = resolve(row.app, category.id, config.defaultAction(category, classified.model), config.rules, config.paused, row.fields, classified.model)
+            executeChoice(event, row.copy(category = category.id, model = classified.model), latest, choice)
+        }
+    }
+
+    // The caller holds gate, which fences policy edits and feedback through the final action.
+    private suspend fun executeChoice(event: CaptureEvent.Post, row: Snapshot, config: Configuration, choice: Choice) {
+        val decided = row.copy(rule = choice.rule, result = if (config.automatic) "KEPT" else "OBSERVED_${choice.action.name}")
+        dao.put(decided)
+        if (choice.action == Action.KEEP || !row.observedFromPost || System.currentTimeMillis() - event.at > 45_000L ||
+            !mayExecute(event.receivedVersion, config.version, event.driver.current(event), !row.assetsIncomplete,
+                config.automatic, config.collecting && row.app in config.managed, config.exception(row.app, row.fields))) return
+        when (choice.action) {
+            Action.REMOVE -> {
+                dao.put(decided.copy(result = "REMOVE_REQUESTED"))
+                if (!event.driver.execute(event, row, true) { false }) {
+                    dao.put(decided.copy(result = "REMOVAL_NOT_CONFIRMED"))
+                } else scope.launch {
+                    delay(10_000)
+                    gate.withLock {
+                        val pending = dao.snapshot(row.life)
+                        if (pending?.revision == row.revision && pending.result == "REMOVE_REQUESTED") {
+                            dao.put(pending.copy(result = "REMOVAL_NOT_CONFIRMED"))
                         }
                     }
                 }
-                Action.REMIND -> if (!row.reminded) {
-                    // Reserve before posting so a crash or a later revision cannot send a duplicate.
-                    dao.put(decided.copy(reminded = true, result = "REMINDER_REQUESTED"))
-                    val sent = event.driver.execute(event, row, false) { reminder(row, false) }
-                    dao.put(decided.copy(reminded = sent, result = if (sent) "REMINDED" else "REMINDER_BLOCKED"))
+            }
+            Action.REMIND -> if (!row.reminded) {
+                dao.put(decided.copy(reminded = true, result = "REMINDER_REQUESTED"))
+                val sent = event.driver.execute(event, row, false) { reminder(row, false) }
+                dao.put(decided.copy(reminded = sent, result = if (sent) "REMINDED" else "REMINDER_BLOCKED"))
+            }
+            Action.KEEP -> Unit
+        }
+    }
+
+    /** Classify archived pending entries only; delayed work never acts on a live notification. */
+    internal suspend fun classifyDeferred(isIdle: () -> Boolean) {
+        val pending = gate.withLock { dao.snapshots().filter(Snapshot::aiPending) }
+        for (snapshot in pending) {
+            if (!isIdle()) return
+            val config = gate.withLock {
+                val current = dao.snapshot(snapshot.life)
+                val settings = configuration()
+                if (current?.revision != snapshot.revision || !current.aiPending) return@withLock null
+                if (!settings.collecting || current.app !in settings.managed || current.protected ||
+                    settings.exception(current.app, current.fields) != null || current.correctedCategory != null) {
+                    val exception = settings.exception(current.app, current.fields)
+                    dao.put(current.copy(aiPending = false, exceptionId = exception ?: current.exceptionId,
+                        result = if (current.result == "AI_PENDING") if (exception != null) "EXCEPTION" else "KEPT" else current.result))
+                    return@withLock null
                 }
-                Action.KEEP -> Unit
+                settings
+            } ?: continue
+            val correction = gate.withLock { learnedCategory(snapshot, config) }
+            val classified = if (correction == null) models.classify(snapshot, config.categories) else null
+            gate.withLock {
+                val current = dao.snapshot(snapshot.life) ?: return@withLock
+                val latest = classified?.model?.let { invalidateModelDefaults(configuration(), it) } ?: configuration()
+                if (!isIdle() || current.revision != snapshot.revision || !current.aiPending ||
+                    latest.version != config.version || current.correctedCategory != null) return@withLock
+                if (latest.exception(current.app, current.fields) != null || !latest.collecting || current.app !in latest.managed) {
+                    dao.put(current.copy(aiPending = false, result = if (current.result == "AI_PENDING") "KEPT" else current.result))
+                    return@withLock
+                }
+                val result = if (current.result != "AI_PENDING") current.result
+                    else if (classified?.category == null && correction == null) "UNCERTAIN" else "AI_CLASSIFIED"
+                dao.put(current.copy(category = correction ?: classified?.category?.id ?: OTHER_CATEGORY,
+                    model = classified?.model, aiPending = false, result = result))
             }
         }
     }

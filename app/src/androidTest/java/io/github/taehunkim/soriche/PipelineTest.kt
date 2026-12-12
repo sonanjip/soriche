@@ -76,6 +76,84 @@ class PipelineTest {
         app.edit { app.initial }
     }
 
+    @Test fun deferredClassificationPreservesOriginalAndClassifiesArchive(): Unit = runBlocking {
+        app.edit { it.copy(deferClassification = true) }
+        val life = post()
+        await(life, "AI_PENDING")
+        assertEquals(0, calls.get())
+        app.classifyDeferred { true }
+        val result = await(life, "AI_CLASSIFIED")
+        assertEquals("ads", result.category)
+        assertEquals(1, calls.get())
+        assertEquals(0, execution.get())
+    }
+
+    @Test fun deferredClassificationKeepsPendingWhenIdleEndsOrSettingsChange(): Unit = runBlocking {
+        app.edit { it.copy(deferClassification = true) }
+        val life = post()
+        await(life, "AI_PENDING")
+        block = true
+        val job = async { app.classifyDeferred { true } }
+        withTimeout(5_000) { started.await() }
+        app.edit { it.copy(keywords = listOf(Keyword("protected", "alert", setOf(identity)))) }
+        release.complete(Unit)
+        job.await()
+        assertEquals("AI_PENDING", app.dao.snapshot(life)?.result)
+        app.classifyDeferred { true }
+        assertEquals("EXCEPTION", app.dao.snapshot(life)?.result)
+        assertEquals("keyword:protected", app.dao.snapshot(life)?.exceptionId)
+        assertFalse(checkNotNull(app.dao.snapshot(life)).aiPending)
+        assertEquals(0, execution.get())
+    }
+
+    @Test fun deferredClassificationDoesNotStartOutsideIdle(): Unit = runBlocking {
+        app.edit { it.copy(deferClassification = true) }
+        val life = post()
+        await(life, "AI_PENDING")
+        app.classifyDeferred { false }
+        assertEquals("AI_PENDING", app.dao.snapshot(life)?.result)
+        assertEquals(0, calls.get())
+    }
+
+    @Test fun deferredModeAppliesCategoryIndependentManualRule(): Unit = runBlocking {
+        app.edit { it.copy(deferClassification = true, rules = listOf(
+            Rule("manual", identity, null, Action.REMOVE, false, 0, contains = "alert"))) }
+        val result = await(post(), "REMOVED")
+        assertEquals("manual", result.rule)
+        assertEquals(0, calls.get())
+        assertEquals(1, execution.get())
+        assertTrue(result.aiPending)
+        app.classifyDeferred { true }
+        val classified = checkNotNull(app.dao.snapshot(result.life))
+        assertEquals("REMOVED", classified.result)
+        assertEquals("ads", classified.category)
+        assertFalse(classified.aiPending)
+        assertEquals(1, execution.get())
+    }
+
+    @Test fun deferredModeWaitsWhenManualRuleDependsOnCategory(): Unit = runBlocking {
+        app.edit { it.copy(deferClassification = true, rules = listOf(
+            Rule("manual", identity, "ads", Action.REMOVE, false, 0))) }
+        await(post(), "AI_PENDING")
+        assertEquals(0, calls.get())
+        assertEquals(0, execution.get())
+    }
+
+    @Test fun deferredClassificationRechecksUpdatedRevision(): Unit = runBlocking {
+        app.edit { it.copy(deferClassification = true) }
+        val life = post()
+        await(life, "AI_PENDING")
+        block = true
+        val job = async { app.classifyDeferred { true } }
+        withTimeout(5_000) { started.await() }
+        post(notification = fixtureBuilder().setOngoing(true).build(), life = life, revision = 2)
+        await(life, "SYSTEM_PROTECTED")
+        release.complete(Unit)
+        job.await()
+        assertEquals("SYSTEM_PROTECTED", app.dao.snapshot(life)?.result)
+        assertEquals(0, execution.get())
+    }
+
     @Test fun exceptionIsArchivedWithoutUsingModel(): Unit = runBlocking {
         app.edit { it.copy(keywords = listOf(Keyword("fixture", "ＡＬＥＲＴ", setOf(identity)))) }
         val life = post()

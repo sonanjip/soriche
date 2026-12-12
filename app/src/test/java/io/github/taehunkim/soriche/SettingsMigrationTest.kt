@@ -26,6 +26,20 @@ class SettingsMigrationTest {
         assertEquals(migrated, Configuration.read(migrated.json()))
     }
 
+    @Test fun olderSettingsKeepRealtimeAndRequireDefaultReview() {
+        val old = JSONObject(Configuration().json()).apply {
+            remove("deferClassification")
+            remove("autoApplyDefaults")
+            remove("defaultChanges")
+            remove("defaultProposals")
+        }
+        val read = Configuration.read(old.toString())
+        assertEquals(false, read.deferClassification)
+        assertEquals(false, read.autoApplyDefaults)
+        assertEquals(emptyList<Any>(), read.defaultChanges)
+        assertEquals(emptyList<Any>(), read.defaultProposals)
+    }
+
     @Test fun settingsSavedBeforeRemovalSummariesUseItsDefaults() {
         val old = JSONObject(Configuration(digest = false, digestCount = 50, digestHours = 1).json())
             .apply { remove("digest"); remove("digestCount"); remove("digestHours") }

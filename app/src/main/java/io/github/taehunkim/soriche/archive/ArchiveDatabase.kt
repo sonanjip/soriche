@@ -46,6 +46,7 @@ data class Snapshot(
     val correctedAt: Long? = null,
     /** True for a group chat, false for a one-to-one chat, null when not a conversation (schema 3). */
     val groupConversation: Boolean? = null,
+    @ColumnInfo(defaultValue = "0") val aiPending: Boolean = false,
 ) {
     val displayCategory get() = correctedCategory ?: category
     val app get() = AppIdentity.parse(identity)
@@ -138,7 +139,7 @@ interface ArchiveDao {
 }
 
 @Database(entities = [Snapshot::class, Observation::class, SettingsRow::class, RuleVersion::class, LearningRun::class],
-    version = 3, exportSchema = true)
+    version = 4, exportSchema = true)
 abstract class ArchiveDatabase : RoomDatabase() {
     abstract fun dao(): ArchiveDao
 }
@@ -161,3 +162,9 @@ internal fun Snapshot.sameClassificationInput(other: Snapshot): Boolean =
         fields.map(::normalized).let { values ->
             values.any(String::isNotBlank) && values == other.fields.map(::normalized)
         }
+
+internal val archiveMigration3To4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE snapshots ADD COLUMN aiPending INTEGER NOT NULL DEFAULT 0")
+    }
+}
