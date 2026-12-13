@@ -9,7 +9,7 @@ It uses the components below. Versions come from [`gradle/libs.versions.toml`](g
 |---|---|---|
 | AndroidX (Compose BoM, Material 3, Activity, Core, AppCompat, Lifecycle, Room, WorkManager, DataStore) | see catalog (Compose BoM 2026.09.00, Room 2.8.5, WorkManager 2.12.0, DataStore 1.3.0) | Apache-2.0 |
 | Kotlin, kotlinx.coroutines, kotlinx.serialization | 2.4.21 / 1.11.0 / 1.12.0 | Apache-2.0 |
-| OndolSaem client SDK | sdk-v0.5.0 | Apache-2.0 |
+| OndolSaem client SDK | sdk-v0.8.1 | Apache-2.0 |
 
 `org.json` is used by unit tests only and is not shipped.
 
