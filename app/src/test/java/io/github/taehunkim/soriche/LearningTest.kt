@@ -46,4 +46,86 @@ class LearningTest {
         assertEquals("SELF_DISMISSED", removalKind(10, true))
         assertEquals("GROUP_CHANGE", removalKind(12, false))
     }
+
+    @Test fun learningSummaryRoundTripsAndSupportsLegacyFormat() {
+        val summary = LearningSummary(
+            identity = "0:fake.app",
+            category = "ads",
+            action = Action.REMIND,
+            outcome = LearningOutcome.RULE_UPDATED,
+            count = 40,
+            dismissed = 1,
+            opened = 39,
+            previousAction = Action.REMOVE,
+            previousModel = "m@1",
+            model = "m@2",
+            defaultOutcome = DefaultOutcome(
+                category = "ads",
+                fromAction = Action.KEEP,
+                toAction = Action.REMIND,
+                applied = true,
+                reverted = false,
+                count = 60,
+                dismissed = 1,
+                opened = 59,
+                supporting = listOf("0:fake.app", "0:fake.other"),
+            ),
+        )
+        assertEquals(summary, LearningSummary.parse(summary.toJson()))
+        val legacy = LearningSummary.parse("0:fake.app / ads / REMOVE / 20")
+        assertEquals(
+            LearningSummary("0:fake.app", "ads", Action.REMOVE, LearningOutcome.SUGGESTED, 20),
+            legacy,
+        )
+        assertNull(LearningSummary.parse("malformed"))
+        assertNull(LearningSummary.parse(""))
+    }
+
+    @Test fun versionEvidenceRoundTripsAndRejectsInvalidValues() {
+        val evidence = VersionEvidence(
+            count = 40,
+            dismissed = 38,
+            opened = 2,
+            supporting = listOf(AppIdentity(0, "fake.a"), AppIdentity(0, "fake.b")),
+        )
+        assertEquals(evidence, VersionEvidence.parse(evidence.toJson()))
+        assertNull(VersionEvidence.parse(null))
+        assertNull(VersionEvidence.parse("""{"count":-1,"dismissed":0,"opened":0}"""))
+    }
+
+    @Test fun proposalSupportsSubScopesAndClassificationRulesWithStrictValidation() {
+        val subAction = Proposal.parse(
+            """{"identity":"0:fake.app","category":"utility","channel":"promo","contains":"[특가]","aiCondition":null,"action":"REMOVE","count":20,"reason":"Promo items dismissed"}""",
+        )
+        assertEquals(
+            Proposal("0:fake.app", "utility", Action.REMOVE, 20, ProposalKind.ACTION, channel = "promo", contains = "[특가]"),
+            subAction,
+        )
+
+        val clsProposal = Proposal.parse(
+            """{"kind":"classify","identity":"0:fake.app","category":"ads","channel":"mkt","contains":null,"aiCondition":"특가 쿠폰 안내","count":4,"reason":"Consistent corrections"}""",
+        )
+        assertEquals(
+            Proposal("0:fake.app", "ads", Action.KEEP, 4, ProposalKind.CLASSIFY, channel = "mkt", aiCondition = "특가 쿠폰 안내"),
+            clsProposal,
+        )
+
+        // Classification rule without any condition must be rejected.
+        assertNull(Proposal.parse(
+            """{"kind":"classify","identity":"0:fake.app","category":"ads","channel":null,"contains":null,"aiCondition":null,"count":4,"reason":"Too broad"}""",
+        ))
+        // Control characters or structural delimiters in condition must be rejected.
+        assertNull(Proposal.parse(
+            """{"identity":"0:fake.app","category":"ads","contains":"bad`text","action":"REMOVE","count":20,"reason":"Bad"}""",
+        ))
+
+        // Sub-scoped validEvidence succeeds even when non-matching items in the same (app, category) were clicked.
+        val mixedRows = (1..20).map {
+            Sample("p-$it", "0:fake.app", "utility", "[특가] 쿠폰 $it", "", "[]", "fake@1", "USER_DISMISSED", false, it.toLong(), channel = "promo")
+        } + (21..30).map {
+            Sample("o-$it", "0:fake.app", "utility", "배송 출발 $it", "", "[]", "fake@1", "CLICK_REMOVED", false, it.toLong(), channel = "orders")
+        }
+        assertTrue(validEvidence(subAction!!, mixedRows, counterexample = false))
+        assertFalse(validEvidence(Proposal("0:fake.app", "utility", Action.REMOVE, 30), mixedRows, counterexample = false))
+    }
 }

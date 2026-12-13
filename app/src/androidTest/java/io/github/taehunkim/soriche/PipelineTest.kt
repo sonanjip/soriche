@@ -38,6 +38,8 @@ class PipelineTest {
     private val finished = CompletableDeferred<Unit>()
     private var block = false
     private var modelFails = false
+    private var defaultCategoryId = "ads"
+    private var conditionScorer: (Snapshot, String) -> Float = { _, _ -> 0f }
     private val driver = object : CaptureDriver {
         override fun epoch() = 0L
         override fun current(event: CaptureEvent.Post) = true
@@ -51,6 +53,8 @@ class PipelineTest {
 
     @Before fun prepare() = runBlocking {
         app.clear()
+        defaultCategoryId = "ads"
+        conditionScorer = { _, _ -> 0f }
         app.edit {
             app.initial.copy(managed = setOf(identity), automatic = true,
                 categories = app.initial.categories.map { c -> if (c.id == "ads") c.copy(action = Action.REMOVE) else c })
@@ -62,7 +66,16 @@ class PipelineTest {
                 if (block) release.await()
                 finished.complete(Unit)
                 if (modelFails) error("fake model unavailable")
-                return Classification(categories.first { it.id == "ads" }, "fake@1")
+                return Classification(categories.first { it.id == defaultCategoryId }, "fake@1")
+            }
+            override suspend fun evaluate(
+                snapshot: Snapshot,
+                categories: List<Category>,
+                aiConditions: List<String>,
+            ): EvaluationResult {
+                val base = classify(snapshot, categories)
+                val scores = aiConditions.associate { normalized(it) to conditionScorer(snapshot, it) }
+                return EvaluationResult(base.category, base.model, scores)
             }
             override suspend fun decisionModel() = "fake@1"
             override suspend fun propose(data: String) = error("fixture is for capture")
@@ -317,6 +330,62 @@ class PipelineTest {
         withTimeout(5_000) { finished.await() }
         assertEquals(2L, app.dao.snapshot(life)?.revision)
         assertEquals(0, execution.get())
+    }
+
+    @Test fun deterministicClassificationRuleAssignsCategoryAndExecutesTargetRuleWithoutNli(): Unit = runBlocking {
+        defaultCategoryId = "utility" // NLI would say utility (KEEP), but classification rule maps "[특가]" -> ads (REMOVE).
+        val clsRule = ClassificationRule(
+            id = "cls-promo",
+            app = identity,
+            category = "ads",
+            learned = false,
+            contains = "[특가]",
+        )
+        app.edit { it.copy(classificationRules = listOf(clsRule)) }
+
+        val promoNotif = fixtureBuilder().setContentTitle("[특가] 오늘만 반값").build()
+        val removed = await(post(notification = promoNotif), "REMOVED")
+        assertEquals("ads", removed.category)
+        assertEquals("cls-promo", removed.classificationRule)
+        assertEquals(0, calls.get())
+        assertEquals(1, execution.get())
+
+        val normalNotif = fixtureBuilder().setContentTitle("배송 출발 안내").build()
+        val kept = await(post(notification = normalNotif), "KEPT")
+        assertEquals("utility", kept.category)
+        assertNull(kept.classificationRule)
+        assertEquals(1, calls.get())
+        assertEquals(1, execution.get())
+    }
+
+    @Test fun aiConditionSubRuleScoresInSingleBatchAndRemovesOnlyMatchingTopic(): Unit = runBlocking {
+        defaultCategoryId = "utility"
+        val aiRule = Rule(
+            id = "ai-point",
+            app = identity,
+            category = "utility",
+            action = Action.REMOVE,
+            learned = true,
+            order = 0,
+            model = "fake@1",
+            aiCondition = "출석 포인트 적립",
+        )
+        conditionScorer = { snap, cond ->
+            if ("출석" in cond && "출석" in snap.title) 0.85f else 0.15f
+        }
+        app.edit { it.copy(rules = listOf(aiRule)) }
+
+        val pointNotif = fixtureBuilder().setContentTitle("오늘의 출석 포인트 10원 적립").build()
+        val removed = await(post(notification = pointNotif), "REMOVED")
+        assertEquals("ai-point", removed.rule)
+        assertEquals(1, calls.get())
+        assertEquals(1, execution.get())
+
+        val deliveryNotif = fixtureBuilder().setContentTitle("주문하신 상품이 배송 출발했습니다").build()
+        val kept = await(post(notification = deliveryNotif), "KEPT")
+        assertEquals("category:utility", kept.rule)
+        assertEquals(2, calls.get())
+        assertEquals(1, execution.get())
     }
 
     @Test fun androidReportsListenerCancellation(): Unit = runBlocking {

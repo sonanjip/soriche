@@ -1,14 +1,22 @@
 package io.github.taehunkim.soriche
 
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationManager
+import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.testing.TestListenableWorkerBuilder
 import io.github.taehunkim.soriche.archive.LearningRun
 import io.github.taehunkim.soriche.archive.Observation
 import io.github.taehunkim.soriche.archive.Snapshot
+import io.github.taehunkim.soriche.learning.LearningOutcome
+import io.github.taehunkim.soriche.learning.LearningSummary
 import io.github.taehunkim.soriche.learning.LearningWorker
+import io.github.taehunkim.soriche.learning.VersionEvidence
 import io.github.taehunkim.soriche.rules.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
@@ -29,25 +37,35 @@ class LearningWorkerTest {
     private var prompt = ""
     private var dynamicAnswer = false
     private var dynamicAction = "REMOVE"
+    private var decisionModelId = "fake@1"
+    private var conditionScorer: (String, String) -> Float = { _, _ -> 0f }
 
     @Before fun prepare() = runBlocking {
         app.clear()
         app.edit { app.initial.copy(managed = setOf(identity)) }
+        decisionModelId = "fake@1"
+        dynamicAnswer = false
+        dynamicAction = "REMOVE"
+        conditionScorer = { _, _ -> 0f }
         answer = JSONObject().put("identity", identity.key).put("category", "ads").put("action", "REMOVE")
             .put("count", 20).put("reason", "fixture evidence").toString()
         app.modelOverride = object : Models {
-            override suspend fun decisionModel() = "fake@1"
+            override suspend fun decisionModel() = decisionModelId
             override suspend fun classify(snapshot: Snapshot, categories: List<Category>) =
                 error("This fixture covers learning only")
+            override suspend fun scoreCondition(premises: List<String>, aiCondition: String): Pair<String, FloatArray> =
+                decisionModelId to FloatArray(premises.size) { idx -> conditionScorer(premises[idx], aiCondition) }
             override suspend fun propose(data: String): Pair<String, String> {
                 prompt = data
                 calls.incrementAndGet()
                 inFlight.complete(Unit)
                 if (block) awaitCancellation()
-                val group = JSONObject(data).getJSONArray("groups").getJSONObject(0)
-                val output = if (dynamicAnswer) JSONObject().put("identity", group.getString("identity"))
-                    .put("category", group.getString("category")).put("action", dynamicAction)
-                    .put("count", group.getInt("count")).put("reason", "fixture").toString() else answer
+                val output = if (dynamicAnswer) {
+                    val group = JSONObject(data).getJSONArray("groups").getJSONObject(0)
+                    JSONObject().put("identity", group.getString("identity"))
+                        .put("category", group.getString("category")).put("action", dynamicAction)
+                        .put("count", group.getInt("count")).put("reason", "fixture").toString()
+                } else answer
                 return "fake-llm@1" to output
             }
         }
@@ -83,8 +101,122 @@ class LearningWorkerTest {
         val history = checkNotNull(app.dao.version(current.version))
         assertTrue(history.unread)
         assertEquals(20, history.affected)
+        assertEquals(VersionEvidence(20, 20, 0), VersionEvidence.parse(history.evidence))
+        val summary = checkNotNull(LearningSummary.parse(app.dao.run()?.proposal))
+        assertEquals(LearningOutcome.RULE_ADDED, summary.outcome)
+        assertEquals(Action.REMOVE, summary.action)
+        assertEquals(20, summary.count)
+        assertEquals(20, summary.dismissed)
+        assertEquals(0, summary.opened)
         worker().runWhenIdle { true }
         assertEquals(1, calls.get())
+    }
+
+    @Test fun learningUpdatesRecordModelChangeActionChangeAndDefaultMatchRemovalEvidence(): Unit = runBlocking {
+        dynamicAnswer = true
+        dynamicAction = "REMOVE"
+        seed(20)
+        worker().runWhenIdle { true }
+        assertEquals(LearningOutcome.RULE_ADDED, LearningSummary.parse(app.dao.run()?.proposal)?.outcome)
+
+        // 20 more samples with the same action & model -> UNCHANGED with concrete review summary.
+        val now = System.currentTimeMillis()
+        repeat(20) { i ->
+            val row = snapshot(i + 20)
+            app.dao.put(row)
+            app.dao.event(Observation(life = row.life, revision = row.revision, at = now, kind = "USER_DISMISSED", reason = 2))
+        }
+        worker().runWhenIdle { true }
+        assertEquals("UNCHANGED", app.dao.run()?.status)
+        val unchanged = checkNotNull(LearningSummary.parse(app.dao.run()?.proposal))
+        assertEquals(LearningOutcome.UNCHANGED, unchanged.outcome)
+        assertEquals(40, unchanged.count)
+
+        // Decision model upgrade with same action -> RULE_MODEL_UPDATED.
+        decisionModelId = "fake@2"
+        repeat(20) { i ->
+            val row = snapshot(i + 40).copy(model = "fake@2")
+            app.dao.put(row)
+            app.dao.event(Observation(life = row.life, revision = row.revision, at = now, kind = "USER_DISMISSED", reason = 2))
+        }
+        worker().runWhenIdle { true }
+        assertEquals("APPLIED", app.dao.run()?.status)
+        val modelUpdated = checkNotNull(LearningSummary.parse(app.dao.run()?.proposal))
+        assertEquals(LearningOutcome.RULE_MODEL_UPDATED, modelUpdated.outcome)
+        assertEquals("fake@1", modelUpdated.previousModel)
+        assertEquals("fake@2", modelUpdated.model)
+        assertEquals(VersionEvidence(20, 20, 0), VersionEvidence.parse(app.dao.version(app.configuration().version)?.evidence))
+
+        // Action changes from REMOVE to REMIND -> RULE_UPDATED.
+        dynamicAction = "REMIND"
+        repeat(20) { i ->
+            val row = snapshot(i + 60).copy(model = "fake@2")
+            app.dao.put(row)
+            app.dao.event(Observation(life = row.life, revision = row.revision, at = now, kind = "CLICK_REMOVED", reason = 1))
+        }
+        worker().runWhenIdle { true }
+        val actionUpdated = checkNotNull(LearningSummary.parse(app.dao.run()?.proposal))
+        assertEquals(LearningOutcome.RULE_UPDATED, actionUpdated.outcome)
+        assertEquals(Action.REMOVE, actionUpdated.previousAction)
+        assertEquals(Action.REMIND, actionUpdated.action)
+        assertEquals(VersionEvidence(40, 20, 20), VersionEvidence.parse(app.dao.version(app.configuration().version)?.evidence))
+
+        // Action matches category default (KEEP) -> RULE_REMOVED_MATCHED_DEFAULT, rule removed, evidence still persisted in RuleVersion.
+        dynamicAction = "KEEP"
+        repeat(20) { i ->
+            val row = snapshot(i + 80).copy(model = "fake@2")
+            app.dao.put(row)
+            app.dao.event(Observation(life = row.life, revision = row.revision, at = now, kind = "CLICK_REMOVED", reason = 1))
+        }
+        worker().runWhenIdle { true }
+        assertTrue(app.configuration().rules.isEmpty())
+        val removed = checkNotNull(LearningSummary.parse(app.dao.run()?.proposal))
+        assertEquals(LearningOutcome.RULE_REMOVED_MATCHED_DEFAULT, removed.outcome)
+        assertEquals(Action.REMIND, removed.previousAction)
+        assertEquals(Action.KEEP, removed.action)
+        val removedVersion = checkNotNull(app.dao.version(app.configuration().version))
+        assertEquals(VersionEvidence(60, 20, 40), VersionEvidence.parse(removedVersion.evidence))
+    }
+
+    @Test fun settingsOnlyChangesDoNotInsertDuplicateBaselineVersions(): Unit = runBlocking {
+        dynamicAnswer = true
+        dynamicAction = "REMOVE"
+        seed(20)
+        worker().runWhenIdle { true }
+        val initialBaselines = app.dao.history().first().count { it.reason == "BASELINE" }
+        assertEquals(1, initialBaselines)
+
+        // Toggle settings unrelated to rules/categories; version bumps without changing historyJson.
+        app.edit { it.copy(automatic = true) }
+        app.edit { it.copy(digestCount = 20) }
+
+        dynamicAction = "REMIND"
+        val now = System.currentTimeMillis()
+        repeat(20) { i ->
+            val row = snapshot(i + 20)
+            app.dao.put(row)
+            app.dao.event(Observation(life = row.life, revision = row.revision, at = now, kind = "CLICK_REMOVED", reason = 1))
+        }
+        worker().runWhenIdle { true }
+        val afterBaselines = app.dao.history().first().count { it.reason == "BASELINE" }
+        assertEquals(1, afterBaselines)
+    }
+
+    @Test fun ruleUpdateNotificationIncludesConcreteSummary(): Unit = runBlocking {
+        if (Build.VERSION.SDK_INT >= 33) {
+            InstrumentationRegistry.getInstrumentation().uiAutomation
+                .grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val manager = app.getSystemService(NotificationManager::class.java)
+        manager.cancel("rule-update", 1)
+        seed(20)
+        worker().runWhenIdle { true }
+        val posted = manager.activeNotifications.firstOrNull { it.tag == "rule-update" }
+        assertNotNull(posted)
+        val text = posted!!.notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+        assertNotEquals(app.getString(R.string.history), text)
+        assertTrue(text, text.contains("20"))
+        manager.cancel("rule-update", 1)
     }
 
     @Test fun eachCohortRequiresTwentyNewSamples(): Unit = runBlocking {
@@ -184,6 +316,11 @@ class LearningWorkerTest {
         assertEquals(Action.KEEP, proposal.action)
         app.reviewDefault(proposal, true)
         assertTrue(app.configuration().defaultChanges.isEmpty())
+        val revertedEvidence = checkNotNull(VersionEvidence.parse(app.dao.version(app.configuration().version)?.evidence))
+        assertEquals(2, revertedEvidence.supporting.size)
+        assertEquals(proposal.count, revertedEvidence.count)
+        assertEquals(proposal.dismissed, revertedEvidence.dismissed)
+        assertEquals(proposal.opened, revertedEvidence.opened)
     }
 
     private suspend fun seedTwoApps() {
@@ -240,6 +377,81 @@ class LearningWorkerTest {
         worker().runWhenIdle { true }
         assertEquals("REJECTED", app.dao.run()?.status)
         assertTrue(app.configuration().rules.isEmpty())
+    }
+
+    @Test fun mixedCategoryCohortLearnsAiConditionSubRuleWithoutRemovingClickedItems(): Unit = runBlocking {
+        val now = System.currentTimeMillis()
+        app.dao.run(LearningRun(firstCapture = now - DAY - 10_000))
+        // 10 opened delivery notifications + 20 dismissed promo notifications in the same (app, "utility") cohort.
+        repeat(10) { i ->
+            val row = snapshot(i).copy(
+                life = "delivery-$i", key = "dk-$i", category = "utility",
+                channel = "orders", channelName = "주문/배송", title = "배송이 출발했습니다 #$i", body = "운송장 안내",
+            )
+            app.dao.put(row)
+            app.dao.event(Observation(life = row.life, revision = row.revision, at = now, kind = "CLICK_REMOVED", reason = 1))
+        }
+        repeat(20) { i ->
+            val row = snapshot(i + 100).copy(
+                life = "promo-$i", key = "pk-$i", category = "utility",
+                channel = "general", channelName = "일반 알림", title = "이번 주 출석 포인트 적립 #$i", body = "이벤트 혜택 확인",
+            )
+            app.dao.put(row)
+            app.dao.event(Observation(life = row.life, revision = row.revision, at = now, kind = "USER_DISMISSED", reason = 2))
+        }
+        conditionScorer = { premise, cond ->
+            if ("출석 포인트" in cond && "출석 포인트" in premise) 0.88f else 0.12f
+        }
+        answer = JSONObject()
+            .put("identity", identity.key)
+            .put("category", "utility")
+            .put("aiCondition", "출석 포인트 및 이벤트 혜택")
+            .put("action", "REMOVE")
+            .put("count", 21) // Slightly imprecise LLM count still validates via actual NLI scoring == 20 >= 20!
+            .put("reason", "Only point notices are swiped away")
+            .toString()
+
+        worker().runWhenIdle { true }
+        assertEquals("APPLIED", app.dao.run()?.status)
+        val learned = app.configuration().rules.single()
+        assertEquals("utility", learned.category)
+        assertEquals("출석 포인트 및 이벤트 혜택", learned.aiCondition)
+        assertEquals(Action.REMOVE, learned.action)
+        assertEquals(20, learned.evidenceCount)
+        assertEquals(20, learned.dismissedCount)
+        assertEquals(0, learned.openedCount)
+    }
+
+    @Test fun repeatedCategoryCorrectionsLearnClassificationRule(): Unit = runBlocking {
+        val now = System.currentTimeMillis()
+        app.dao.run(LearningRun(firstCapture = now - DAY - 10_000))
+        repeat(3) { i ->
+            val row = snapshot(i).copy(
+                life = "corr-$i", key = "ck-$i", category = "utility",
+                channel = "mkt_push", channelName = "쇼핑 혜택", title = "주말 할인 쿠폰 #$i",
+            )
+            app.dao.put(row)
+            app.correctCategory(row.life, row.revision, "ads")
+        }
+        answer = JSONObject()
+            .put("kind", "classify")
+            .put("identity", identity.key)
+            .put("category", "ads")
+            .put("channel", "mkt_push")
+            .put("count", 3)
+            .put("reason", "Consistent marketing channel corrections")
+            .toString()
+
+        worker().runWhenIdle { true }
+        assertEquals("APPLIED", app.dao.run()?.status)
+        val cls = app.configuration().classificationRules.single()
+        assertTrue(cls.learned)
+        assertEquals("mkt_push", cls.channel)
+        assertEquals("쇼핑 혜택", cls.channelName)
+        assertEquals("ads", cls.category)
+        assertEquals(3, cls.evidenceCount)
+        val summary = checkNotNull(LearningSummary.parse(app.dao.run()?.proposal))
+        assertEquals(LearningOutcome.CLASSIFICATION_ADDED, summary.outcome)
     }
 
     private fun worker() = TestListenableWorkerBuilder<LearningWorker>(app).build()

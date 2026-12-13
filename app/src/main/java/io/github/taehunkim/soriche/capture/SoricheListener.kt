@@ -11,7 +11,10 @@ import java.util.UUID
 internal data class Stamp(val life: String, val revision: Long, val observed: Boolean, val policyEpoch: Long)
 
 internal sealed interface CaptureEvent {
-    data class Post(val notification: StatusBarNotification, val stamp: Stamp, val at: Long, val driver: CaptureDriver, val captureEpoch: Long, val receivedVersion: Long) : CaptureEvent
+    data class Post(
+        val notification: StatusBarNotification, val stamp: Stamp, val at: Long, val driver: CaptureDriver,
+        val captureEpoch: Long, val receivedVersion: Long, val channelName: String? = null,
+    ) : CaptureEvent
     data class Remove(val stamp: Stamp, val at: Long, val reason: Int, val requested: Boolean, val key: String? = null) : CaptureEvent
 }
 
@@ -46,7 +49,8 @@ class SoricheListener : NotificationListenerService() {
         }
         app.connected.value = true
         // Reconnection baselines are for archive display only. The callback never invents a removal.
-        runCatching { activeNotifications }.getOrNull().orEmpty().forEach { publish(it, false) }
+        val ranking = runCatching { currentRanking }.getOrNull()
+        runCatching { activeNotifications }.getOrNull().orEmpty().forEach { publish(it, false, ranking) }
     }
 
     override fun onListenerDisconnected() {
@@ -68,10 +72,19 @@ class SoricheListener : NotificationListenerService() {
         generation++
     }
 
-    override fun onNotificationPosted(sbn: StatusBarNotification) = publish(sbn, true)
+    override fun onNotificationPosted(sbn: StatusBarNotification) = publish(sbn, true, runCatching { currentRanking }.getOrNull())
 
-    private fun publish(sbn: StatusBarNotification, observed: Boolean) {
+    override fun onNotificationPosted(sbn: StatusBarNotification, rankingMap: RankingMap?) = publish(sbn, true, rankingMap)
+
+    private fun channelLabel(sbn: StatusBarNotification, rankingMap: RankingMap?): String? = runCatching {
+        val map = rankingMap ?: currentRanking ?: return null
+        val out = Ranking()
+        if (map.getRanking(sbn.key, out)) out.channel?.name?.toString()?.trim()?.takeIf(String::isNotEmpty) else null
+    }.getOrNull()
+
+    private fun publish(sbn: StatusBarNotification, observed: Boolean, rankingMap: RankingMap? = null) {
         if (sbn.packageName == packageName) return
+        val channelName = channelLabel(sbn, rankingMap)
         synchronized(state) {
             if (!connection) return
             // Group summaries (an app's own, or the one Android adds when it bundles an app's notifications) only
@@ -82,7 +95,7 @@ class SoricheListener : NotificationListenerService() {
                 previous?.observed ?: observed, generation)
             live[sbn.key] = stamp
             if (!app.mayCollect(sbn.packageName)) return
-            if (!app.submit(CaptureEvent.Post(sbn, stamp, System.currentTimeMillis(), driver, app.captureEpoch, app.policyVersion))) {
+            if (!app.submit(CaptureEvent.Post(sbn, stamp, System.currentTimeMillis(), driver, app.captureEpoch, app.policyVersion, channelName))) {
                 // Invalidate queued authority across the observation gap.
                 generation++
                 live.replaceAll { _, value -> value.copy(observed = false, policyEpoch = generation) }

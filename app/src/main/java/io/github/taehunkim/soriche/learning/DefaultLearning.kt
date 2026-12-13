@@ -16,7 +16,7 @@ internal fun defaultCandidate(
         "category:$categoryId" in config.learningBlocked) return null
     val groups = samples.filter { it.category == categoryId }.groupBy { AppIdentity.parse(it.identity) }
     val supporting = groups.filter { (identity, group) ->
-        val rule = config.rules.firstOrNull { it.learned && it.app == identity && it.category == categoryId }
+        val rule = config.rules.firstOrNull { it.learned && it.isCategoryWide && it.app == identity && it.category == categoryId }
         val counterexample = snapshots.any { row ->
             row.app == identity && (row.category == categoryId && row.feedback ||
                 row.correctedCategory != null && !row.protected && row.exceptionId == null &&

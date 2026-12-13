@@ -56,11 +56,17 @@ class MainActivity : AppCompatActivity() {
     private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
     /** Bumped when a removal summary is opened: shows the archive filtered to removed notifications. */
     private var openRemoved by mutableIntStateOf(0)
+    /** Bumped when a rule update notification is opened: shows the history tab. */
+    private var openHistory by mutableIntStateOf(0)
 
     private fun handle(intent: Intent?) {
         if (intent?.getBooleanExtra(OPEN_REMOVED, false) == true) {
             intent.removeExtra(OPEN_REMOVED)
             openRemoved++
+        }
+        if (intent?.getBooleanExtra(OPEN_HISTORY, false) == true) {
+            intent.removeExtra(OPEN_HISTORY)
+            openHistory++
         }
     }
 
@@ -171,6 +177,13 @@ class MainActivity : AppCompatActivity() {
                 settingsPage = SettingsPage.MAIN
             }
         }
+        LaunchedEffect(openHistory) {
+            if (openHistory > 0) {
+                tab = 2
+                selected = null
+                settingsPage = SettingsPage.MAIN
+            }
+        }
         val onSettingsPage = tab == 3 && settingsPage != SettingsPage.MAIN
         val returnToSettings = { settingsPage = SettingsPage.MAIN }
         BackHandler(selected != null || tab != 0) {
@@ -218,8 +231,8 @@ class MainActivity : AppCompatActivity() {
                             else -> ArchiveList(app, config, records, openRemoved) { selected = it }
                         }
                     }
-                    1 -> RulesPanel(app, config, ::mutate)
-                    2 -> HistoryPanel(app, allVersions, ::mutate)
+                    1 -> RulesPanel(app, config, records, allVersions, onOpenHistory = { tab = 2 }, mutate = ::mutate)
+                    2 -> HistoryPanel(app, config, allVersions, ::mutate)
                     else -> when (settingsPage) {
                         SettingsPage.APPS -> ManagedAppsPanel(app, config, ::mutate)
                         SettingsPage.KEYWORDS -> KeywordPanel(app, config, records, ::mutate)

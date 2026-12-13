@@ -50,10 +50,10 @@ internal fun ArchiveList(
     val outcomes = remember(records) { records.map { it.result }.distinct().sorted() }
     val shown = remember(records, query, source, category, outcome) {
         val term = normalized(query)
-        records.filter {
+                records.filter {
             (source == null || source == it.identity) && (category == null || category == it.displayCategory) &&
                 (outcome == null || outcome == it.result) && (term.isEmpty() ||
-                (it.fields + it.appLabel + it.app.pkg).any { field -> term in normalized(field) })
+                (it.searchableFields + it.appLabel + it.app.pkg).any { field -> term in normalized(field) })
         }
     }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
@@ -95,6 +95,7 @@ internal fun ArchiveList(
 internal fun ArchiveDetail(app: SoricheApp, config: Configuration, row: Snapshot, close: () -> Unit, mutate: Mutate) {
     var delete by remember { mutableStateOf(false) }
     var narrow by remember { mutableStateOf<Rule?>(null) }
+    var similarClassification by remember { mutableStateOf<ClassificationRule?>(null) }
     var actionRefresh by remember { mutableIntStateOf(0) }
     val observations by app.dao.events(row.life).collectAsStateWithLifecycle(emptyList())
     val buttons = remember(row.buttons) { JSONArray(row.buttons).objects() }
@@ -104,6 +105,7 @@ internal fun ArchiveDetail(app: SoricheApp, config: Configuration, row: Snapshot
     val blocked = stringResource(R.string.notification_blocked)
     val unavailable = stringResource(R.string.app_unavailable)
     val narrowReason = stringResource(R.string.narrow_rule)
+    val editReason = stringResource(R.string.edit)
     Form {
         TextButton(onClick = close) { Text(stringResource(R.string.back)) }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -111,7 +113,7 @@ internal fun ArchiveDetail(app: SoricheApp, config: Configuration, row: Snapshot
             Column {
                 Text(stringResource(R.string.cohort, row.appLabel, row.app.profile), style = MaterialTheme.typography.titleMedium)
                 Text(date(row.postedAt))
-                row.channel?.let { Text(it) }
+                formatChannelDisplay(row.channel, row.channelName)?.let { Text(it) }
             }
         }
         Text(row.title, style = MaterialTheme.typography.headlineSmall)
@@ -142,18 +144,51 @@ internal fun ArchiveDetail(app: SoricheApp, config: Configuration, row: Snapshot
                 if (id != row.displayCategory) mutate { app.correctCategory(row.life, row.revision, id) }
             }
         }
-        if (row.correctedCategory != null) TextButton(onClick = {
-            mutate { app.correctCategory(row.life, row.revision, null) }
-        }) { Text(stringResource(R.string.classification_restore)) }
+        if (row.correctedCategory != null) {
+            Row {
+                TextButton(onClick = {
+                    mutate { app.correctCategory(row.life, row.revision, null) }
+                }) { Text(stringResource(R.string.classification_restore)) }
+                TextButton(onClick = {
+                    val suggestedPhrase = validConditionText(row.title.take(60), 60)
+                    similarClassification = ClassificationRule(
+                        id = UUID.randomUUID().toString(),
+                        app = row.app,
+                        category = row.correctedCategory,
+                        learned = false,
+                        order = config.classificationRules.size,
+                        channel = row.channel,
+                        channelName = row.channelName,
+                        contains = if (row.channel == null) suggestedPhrase else null,
+                    )
+                }) { Text(stringResource(R.string.add_similar_classification_rule)) }
+            }
+        }
         row.exceptionId?.let { id ->
             val reason = if (id.startsWith("app:")) row.appLabel else config.keywords.find { "keyword:${it.id}" == id }?.text ?: id
             Text("${stringResource(R.string.exception)} · $reason")
         }
+        row.classificationRule?.let { clsId ->
+            val clsSummary = config.classificationRules.find { it.id == clsId }?.let { cls ->
+                listOfNotNull(
+                    cls.app?.let { a -> appName(a) },
+                    formatChannelDisplay(cls.channel, cls.channelName),
+                    cls.contains,
+                    cls.aiCondition,
+                ).joinToString(" · ").ifBlank { stringResource(R.string.all) }
+            } ?: clsId
+            Text("${stringResource(R.string.classification_rule_label)} · $clsSummary")
+        }
         row.rule?.let {
             val name = if (it.startsWith("category:")) stringResource(R.string.category)
             else config.rules.find { rule -> rule.id == it }?.let { rule ->
-                listOfNotNull(rule.app?.let { a -> appName(a) }, rule.contains, config.categories.find { c -> c.id == rule.category }?.name)
-                    .joinToString(" · ").ifBlank { stringResource(R.string.all) }
+                listOfNotNull(
+                    rule.app?.let { a -> appName(a) },
+                    formatChannelDisplay(rule.channel, rule.channelName),
+                    rule.contains,
+                    rule.aiCondition,
+                    config.categories.find { c -> c.id == rule.category }?.name,
+                ).joinToString(" · ").ifBlank { stringResource(R.string.all) }
             } ?: it
             Text("${stringResource(R.string.rule)} · $name")
         }
@@ -164,7 +199,8 @@ internal fun ArchiveDetail(app: SoricheApp, config: Configuration, row: Snapshot
         }
         if (row.feedback) TextButton(onClick = {
             narrow = Rule(UUID.randomUUID().toString(), row.app, row.category, Action.KEEP, false, 0,
-                contains = row.title.take(240).ifBlank { row.body.take(240).ifBlank { null } })
+                contains = row.title.take(60).let { validConditionText(it, 60) } ?: row.body.take(60).let { validConditionText(it, 60) },
+                channel = row.channel, channelName = row.channelName)
         }) { Text(stringResource(R.string.narrow_rule)) }
 
         Heading(R.string.show_actions)
@@ -198,8 +234,17 @@ internal fun ArchiveDetail(app: SoricheApp, config: Configuration, row: Snapshot
     }
     if (delete) Confirm(R.string.archive_delete, { delete = false }) { mutate { app.delete(row.life); close() } }
     narrow?.let { rule ->
-        RuleEditor(config, rule, { narrow = null }) { saved ->
+        RuleEditor(config, rule, { narrow = null }, app = app, records = listOf(row)) { saved ->
             mutate { app.edit(narrowReason) { it.copy(rules = it.rules + saved.copy(action = Action.KEEP)) } }
+        }
+    }
+    similarClassification?.let { clsRule ->
+        ClassificationRuleEditor(config, clsRule, { similarClassification = null }, app = app, records = listOf(row)) { saved ->
+            mutate {
+                app.edit(editReason) {
+                    it.copy(classificationRules = it.classificationRules.filterNot { r -> r.id == saved.id } + saved)
+                }
+            }
         }
     }
 }

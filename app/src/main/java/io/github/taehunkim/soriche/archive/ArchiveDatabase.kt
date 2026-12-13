@@ -47,10 +47,16 @@ data class Snapshot(
     /** True for a group chat, false for a one-to-one chat, null when not a conversation (schema 3). */
     val groupConversation: Boolean? = null,
     @ColumnInfo(defaultValue = "0") val aiPending: Boolean = false,
+    /** Human-readable notification channel name when available from RankingMap (schema 6). */
+    val channelName: String? = null,
+    /** Id of the ClassificationRule that assigned [category], if any (schema 6). */
+    val classificationRule: String? = null,
 ) {
     val displayCategory get() = correctedCategory ?: category
     val app get() = AppIdentity.parse(identity)
     val fields get() = listOf(title, body) + JSONArray(conversation).objects().map { it.getString("text") }
+    val searchableFields get() = (listOf(title, body) + conversationFields(conversation)).filter(String::isNotBlank)
+    val classificationPremise get() = buildPremise(appLabel, channel, channelName, title, body, conversation)
 }
 
 @Entity(tableName = "events", foreignKeys = [ForeignKey(
@@ -71,7 +77,7 @@ data class SettingsRow(@PrimaryKey val id: Int = 0, val document: String)
 @Entity(tableName = "versions")
 data class RuleVersion(
     @PrimaryKey val version: Long, val time: Long, val configuration: String, val reason: String,
-    val affected: Int, val unread: Boolean,
+    val affected: Int, val unread: Boolean, val evidence: String? = null,
 )
 
 @Entity(tableName = "learning")
@@ -83,7 +89,11 @@ data class LearningRun(
 data class Sample(
     val life: String, val identity: String, val category: String, val title: String, val body: String,
     val conversation: String, val model: String, val kind: String, val feedback: Boolean, val id: Long,
-)
+    val channel: String? = null, val channelName: String? = null, val appLabel: String = "",
+) {
+    val searchableFields get() = (listOf(title, body) + conversationFields(conversation)).filter(String::isNotBlank)
+    val classificationPremise get() = buildPremise(appLabel, channel, channelName, title, body, conversation)
+}
 
 @Dao
 interface ArchiveDao {
@@ -107,7 +117,8 @@ interface ArchiveDao {
     @Query("DELETE FROM events WHERE at < :cutoff") suspend fun pruneEvents(cutoff: Long)
     @Query("SELECT COALESCE(MAX(id), 0) FROM events") suspend fun lastEvent(): Long
     @Query("""
-        SELECT s.life, s.identity, s.category, s.title, s.body, s.conversation, s.model, e.kind, s.feedback, e.id
+        SELECT s.life, s.identity, s.category, s.title, s.body, s.conversation, s.model, e.kind, s.feedback, e.id,
+            s.channel, s.channelName, s.appLabel
         FROM events e JOIN snapshots s ON e.life = s.life AND e.revision = s.revision
         WHERE e.at >= :cutoff AND s.category IS NOT NULL AND s.model IS NOT NULL AND s.observedFromPost = 1
             AND s.exceptionId IS NULL AND s.protected = 0 AND s.correctedCategory IS NULL AND s.result != 'UNCERTAIN' AND e.kind IN ('USER_DISMISSED', 'CLICK_REMOVED')
@@ -129,6 +140,7 @@ interface ArchiveDao {
     @Query("SELECT * FROM configuration WHERE id = 0") fun observeSettings(): Flow<SettingsRow?>
     @Upsert suspend fun settings(row: SettingsRow)
     @Query("SELECT * FROM versions ORDER BY version DESC") fun history(): Flow<List<RuleVersion>>
+    @Query("SELECT * FROM versions ORDER BY version DESC LIMIT 1") suspend fun latestVersion(): RuleVersion?
     @Query("SELECT * FROM versions WHERE version = :version") suspend fun version(version: Long): RuleVersion?
     @Insert suspend fun version(version: RuleVersion)
     @Query("UPDATE versions SET unread = 0 WHERE version = :version") suspend fun markRead(version: Long)
@@ -139,7 +151,7 @@ interface ArchiveDao {
 }
 
 @Database(entities = [Snapshot::class, Observation::class, SettingsRow::class, RuleVersion::class, LearningRun::class],
-    version = 4, exportSchema = true)
+    version = 6, exportSchema = true)
 abstract class ArchiveDatabase : RoomDatabase() {
     abstract fun dao(): ArchiveDao
 }
@@ -168,3 +180,45 @@ internal val archiveMigration3To4 = object : Migration(3, 4) {
         db.execSQL("ALTER TABLE snapshots ADD COLUMN aiPending INTEGER NOT NULL DEFAULT 0")
     }
 }
+
+internal val archiveMigration4To5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE versions ADD COLUMN evidence TEXT")
+    }
+}
+
+internal val archiveMigration5To6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE snapshots ADD COLUMN channelName TEXT")
+        db.execSQL("ALTER TABLE snapshots ADD COLUMN classificationRule TEXT")
+    }
+}
+
+internal fun conversationFields(conversationJson: String): List<String> =
+    JSONArray(conversationJson).objects().flatMap { msg ->
+        listOf(msg.optString("sender"), msg.optString("text")).filter(String::isNotBlank)
+    }
+
+internal fun meaningfulChannelName(channelId: String?, channelName: String?): String? {
+    val label = channelName?.trim()?.takeIf(String::isNotEmpty) ?: return null
+    if (label != channelId) return label
+    return label.takeIf { it.any { ch -> ch == ' ' || ch in '가'..'힣' || ch in 'ㄱ'..'ㆎ' } }
+}
+
+internal fun buildPremise(
+    appLabel: String,
+    channelId: String?,
+    channelName: String?,
+    title: String,
+    body: String,
+    conversationJson: String,
+): String = (listOfNotNull(
+    appLabel.takeIf(String::isNotBlank),
+    meaningfulChannelName(channelId, channelName),
+    title,
+    body,
+) + conversationFields(conversationJson))
+    .filter(String::isNotBlank)
+    .distinct()
+    .joinToString("\n")
+    .take(8_000)

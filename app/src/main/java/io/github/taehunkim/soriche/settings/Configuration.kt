@@ -24,6 +24,7 @@ data class Configuration(
     val managed: Set<AppIdentity> = emptySet(),
     val keywords: List<Keyword> = emptyList(),
     val categories: List<Category> = emptyList(),
+    val classificationRules: List<ClassificationRule> = emptyList(),
     val rules: List<Rule> = emptyList(),
     val paused: Set<String> = emptySet(),
     val learningBlocked: Set<String> = emptySet(),
@@ -54,6 +55,7 @@ data class Configuration(
         .put("categories", JSONArray(categories.map {
             JSONObject().put("id", it.id).put("name", it.name).put("description", it.description).put("action", it.action.name)
         }))
+        .put("classificationRules", JSONArray(classificationRules.map(ClassificationRule::json)))
         .put("rules", JSONArray(rules.map(Rule::json)))
         .put("paused", JSONArray(paused.toList())).put("learningBlocked", JSONArray(learningBlocked.toList()))
         .put("digest", digest).put("digestCount", digestCount).put("digestHours", digestHours).toString()
@@ -84,6 +86,7 @@ data class Configuration(
                     Category(it.getString("id"), it.getString("name"), it.getString("description"),
                         Action.valueOf(it.getString("action")))
                 },
+                classificationRules = obj.optJSONArray("classificationRules")?.objects()?.map(::readClassificationRule).orEmpty(),
                 rules = obj.getJSONArray("rules").objects().map(::readRule),
                 paused = obj.getJSONArray("paused").strings().toSet(),
                 learningBlocked = obj.optJSONArray("learningBlocked")?.strings()?.toSet().orEmpty(),
@@ -100,7 +103,9 @@ fun JSONArray.objects() = List(length()) { getJSONObject(it) }
 fun JSONObject.stringOrNull(key: String): String? = if (isNull(key)) null else getString(key)
 
 private fun Rule.json() = JSONObject().put("id", id).put("app", app?.key).put("category", category)
-    .put("action", action.name).put("learned", learned).put("order", order).put("pinned", pinned).put("contains", contains).put("model", model)
+    .put("action", action.name).put("learned", learned).put("order", order).put("pinned", pinned)
+    .put("contains", contains).put("channel", channel).put("channelName", channelName).put("aiCondition", aiCondition)
+    .put("model", model)
     .put("evidenceCount", evidenceCount).put("dismissedCount", dismissedCount).put("openedCount", openedCount).put("learnedAt", learnedAt)
 
 private fun readRule(obj: JSONObject) = Rule(
@@ -109,6 +114,38 @@ private fun readRule(obj: JSONObject) = Rule(
     obj.getBoolean("pinned"), obj.stringOrNull("contains"), obj.stringOrNull("model"),
     obj.optIntOrNull("evidenceCount"), obj.optIntOrNull("dismissedCount"), obj.optIntOrNull("openedCount"),
     if (obj.isNull("learnedAt")) null else obj.getLong("learnedAt"),
+    obj.stringOrNull("channel"), obj.stringOrNull("channelName"), obj.stringOrNull("aiCondition"),
+)
+
+private fun ClassificationRule.json() = JSONObject()
+    .put("id", id)
+    .put("app", app?.key)
+    .put("category", category)
+    .put("learned", learned)
+    .put("order", order)
+    .put("pinned", pinned)
+    .put("channel", channel)
+    .put("channelName", channelName)
+    .put("contains", contains)
+    .put("aiCondition", aiCondition)
+    .put("model", model)
+    .put("evidenceCount", evidenceCount)
+    .put("learnedAt", learnedAt)
+
+private fun readClassificationRule(obj: JSONObject) = ClassificationRule(
+    id = obj.getString("id"),
+    app = obj.stringOrNull("app")?.let(AppIdentity::parse),
+    category = obj.getString("category"),
+    learned = obj.getBoolean("learned"),
+    order = obj.optInt("order", 0),
+    pinned = obj.optBoolean("pinned", false),
+    channel = obj.stringOrNull("channel"),
+    channelName = obj.stringOrNull("channelName"),
+    contains = obj.stringOrNull("contains"),
+    aiCondition = obj.stringOrNull("aiCondition"),
+    model = obj.stringOrNull("model"),
+    evidenceCount = obj.optIntOrNull("evidenceCount"),
+    learnedAt = if (obj.isNull("learnedAt")) null else obj.getLong("learnedAt"),
 )
 
 private fun JSONObject.optIntOrNull(key: String): Int? = if (isNull(key)) null else getInt(key)

@@ -62,4 +62,59 @@ class PolicyTest {
         assertEquals(Action.KEEP, resolve(personal, "ads", Action.REMOVE, listOf(remove, keep), emptySet()).action)
         assertEquals(Action.KEEP, resolve(personal, "ads", Action.REMOVE, listOf(remove), setOf("r")).action)
     }
+
+    @Test fun specificSubScopedRuleOverridesBroaderRuleInSameTier() {
+        val broadKeep = Rule("broad", personal, "utility", Action.KEEP, learned = true, order = 0, model = "m@1")
+        val promoRemove = Rule("promo", personal, "utility", Action.REMOVE, learned = true, order = 1,
+            contains = "[특가]", model = "m@1")
+        val aiRemind = Rule("ai", personal, "utility", Action.REMIND, learned = true, order = 2,
+            aiCondition = "배송 출발", model = "m@1")
+
+        assertEquals("promo", resolve(personal, "utility", Action.KEEP, listOf(broadKeep, promoRemove, aiRemind),
+            emptySet(), fields = listOf("[특가] 쿠폰 도착"), model = "m@1").rule)
+        assertEquals(Action.REMIND, resolve(personal, "utility", Action.KEEP, listOf(broadKeep, promoRemove, aiRemind),
+            emptySet(), fields = listOf("상품이 출발했습니다"), model = "m@1",
+            matchedAiConditions = setOf(normalized("배송 출발"))).action)
+        assertEquals("broad", resolve(personal, "utility", Action.REMOVE, listOf(broadKeep, promoRemove, aiRemind),
+            emptySet(), fields = listOf("일반 안내"), model = "m@1").rule)
+    }
+
+    @Test fun classificationRulePrioritizesManualSpecificAndActiveModel() {
+        val categories = setOf("ads", "utility", "personal")
+        val learnedChannel = ClassificationRule("c1", personal, "ads", learned = true, channel = "mkt")
+        val learnedAiOldModel = ClassificationRule("c2", personal, "ads", learned = true, aiCondition = "특가 홍보", model = "old@1")
+        val learnedAiCurrent = ClassificationRule("c3", personal, "ads", learned = true, aiCondition = "특가 홍보", model = "m@1")
+        val manualPhrase = ClassificationRule("c4", personal, "utility", learned = false, channel = "mkt", contains = "영수증")
+
+        assertEquals("c4", resolveClassificationRule(
+            personal, "mkt", listOf("결제 영수증 안내"),
+            listOf(learnedChannel, manualPhrase), categories, emptySet(), model = "m@1",
+        )?.id)
+
+        assertNull(resolveClassificationRule(
+            personal, "general", listOf("봄맞이 할인"),
+            listOf(learnedAiOldModel), categories, emptySet(), model = "m@1",
+            conditionScores = mapOf(normalized("특가 홍보") to 0.90f),
+        ))
+
+        assertEquals("c3", resolveClassificationRule(
+            personal, "general", listOf("봄맞이 할인"),
+            listOf(learnedAiCurrent), categories, emptySet(), model = "m@1",
+            conditionScores = mapOf(normalized("특가 홍보") to 0.75f),
+        )?.id)
+
+        assertNull(resolveClassificationRule(
+            personal, "general", listOf("봄맞이 할인"),
+            listOf(learnedAiCurrent), categories, emptySet(), model = "m@1",
+            conditionScores = mapOf(normalized("특가 홍보") to 0.65f),
+        ))
+    }
+
+    @Test fun deferredManualChoiceWaitsWhenAiConditionRuleCouldMatch() {
+        val cats = listOf(Category("ads", "Ads", ""), Category("utility", "Utility", ""))
+        val broadManual = Rule("m1", personal, null, Action.REMOVE, learned = false, order = 1)
+        val aiKeep = Rule("m2", personal, null, Action.KEEP, learned = false, order = 0, aiCondition = "결제 안내")
+        assertNotNull(categoryIndependentManualChoice(personal, cats, listOf(broadManual), emptySet(), listOf("일반 알림")))
+        assertNull(categoryIndependentManualChoice(personal, cats, listOf(broadManual, aiKeep), emptySet(), listOf("일반 알림")))
+    }
 }

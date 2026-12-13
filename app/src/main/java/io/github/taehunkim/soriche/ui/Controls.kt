@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.taehunkim.soriche.R
+import io.github.taehunkim.soriche.appLabel
 import io.github.taehunkim.soriche.rules.Action
 import io.github.taehunkim.soriche.rules.AppIdentity
 import androidx.compose.ui.platform.LocalContext
@@ -73,9 +74,6 @@ internal val Action.label get() = when (this) {
 
 /** "App name · profile N" for a rule's app; the package name when the app is gone. */
 @Composable internal fun appName(app: AppIdentity, showProfile: Boolean = true): String {
-    val pm = LocalContext.current.packageManager
-    val label = remember(app) {
-        runCatching { pm.getApplicationLabel(pm.getApplicationInfo(app.pkg, 0)).toString() }.getOrDefault(app.pkg)
-    }
-    return if (showProfile) stringResource(R.string.cohort, label, app.profile) else label
+    val context = LocalContext.current
+    return remember(app, showProfile) { context.appLabel(app, showProfile) }
 }
