@@ -9,6 +9,8 @@ import io.github.taehunkim.soriche.archive.archiveMigration2To3
 import io.github.taehunkim.soriche.archive.archiveMigration3To4
 import io.github.taehunkim.soriche.archive.archiveMigration4To5
 import io.github.taehunkim.soriche.archive.archiveMigration5To6
+import io.github.taehunkim.soriche.archive.archiveMigration6To7
+import io.github.taehunkim.soriche.archive.archiveMigration7To8
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -125,6 +127,28 @@ class ArchiveMigrationTest {
                 assertEquals("mkt", row.getString(0))
                 assertTrue(row.isNull(1))
                 assertTrue(row.isNull(2))
+            }
+        }
+    }
+
+    @Test fun v6ArchiveGainsAnEmptyFailureLog() {
+        val file = "archive-migration-test-7"
+        helper.createDatabase(file, 6).close()
+        helper.runMigrationsAndValidate(file, 7, true, archiveMigration6To7).use {
+            it.query("SELECT COUNT(*) FROM failures").use { row ->
+                assertTrue(row.moveToFirst())
+                assertEquals(0, row.getInt(0))
+            }
+        }
+    }
+
+    @Test fun v7ArchiveGainsAnEmptyLearningLog() {
+        val file = "archive-migration-test-8"
+        helper.createDatabase(file, 7).close()
+        helper.runMigrationsAndValidate(file, 8, true, archiveMigration7To8).use {
+            it.query("SELECT COUNT(*) FROM learning_log").use { row ->
+                assertTrue(row.moveToFirst())
+                assertEquals(0, row.getInt(0))
             }
         }
     }

@@ -148,10 +148,23 @@ interface ArchiveDao {
     @Query("SELECT * FROM learning WHERE id = 0") suspend fun run(): LearningRun?
     @Query("SELECT * FROM learning WHERE id = 0") fun observeRun(): Flow<LearningRun?>
     @Upsert suspend fun run(run: LearningRun)
+    @Insert suspend fun failure(failure: Failure)
+    @Update suspend fun updateFailure(failure: Failure)
+    @Query("SELECT * FROM failures WHERE task = :task AND kind = :kind ORDER BY at DESC LIMIT 1") suspend fun lastFailure(task: String, kind: String): Failure?
+    @Query("SELECT * FROM failures ORDER BY at DESC LIMIT 100") fun observeFailures(): Flow<List<Failure>>
+    @Query("DELETE FROM failures WHERE at < :cutoff") suspend fun pruneFailures(cutoff: Long)
+    @Query("DELETE FROM failures") suspend fun clearFailures()
+    @Insert suspend fun learningLog(entry: LearningLog)
+    @Query("SELECT * FROM learning_log ORDER BY at DESC LIMIT 200") fun observeLearningLog(): Flow<List<LearningLog>>
+    @Query("DELETE FROM learning_log WHERE at < :cutoff") suspend fun pruneLearningLog(cutoff: Long)
+    @Query("DELETE FROM learning_log WHERE id NOT IN (SELECT id FROM learning_log ORDER BY at DESC LIMIT 200)") suspend fun capLearningLog()
+    @Query("DELETE FROM learning_log") suspend fun clearLearningLog()
+    @Query("SELECT COUNT(*) FROM snapshots WHERE aiPending = 1") fun observePending(): Flow<Int>
+    @Query("SELECT COUNT(*) FROM snapshots WHERE aiPending = 1") suspend fun pending(): Int
 }
 
-@Database(entities = [Snapshot::class, Observation::class, SettingsRow::class, RuleVersion::class, LearningRun::class],
-    version = 6, exportSchema = true)
+@Database(entities = [Snapshot::class, Observation::class, SettingsRow::class, RuleVersion::class, LearningRun::class, Failure::class, LearningLog::class],
+    version = 8, exportSchema = true)
 abstract class ArchiveDatabase : RoomDatabase() {
     abstract fun dao(): ArchiveDao
 }
@@ -191,6 +204,23 @@ internal val archiveMigration5To6 = object : Migration(5, 6) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE snapshots ADD COLUMN channelName TEXT")
         db.execSQL("ALTER TABLE snapshots ADD COLUMN classificationRule TEXT")
+    }
+}
+
+internal val archiveMigration6To7 = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS `failures` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `at` INTEGER NOT NULL, " +
+            "`task` TEXT NOT NULL, `stage` TEXT NOT NULL, `kind` TEXT NOT NULL, `code` INTEGER, `model` TEXT, `message` TEXT NOT NULL, " +
+            "`count` INTEGER NOT NULL)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_failures_at` ON `failures` (`at`)")
+    }
+}
+
+internal val archiveMigration7To8 = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS `learning_log` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `at` INTEGER NOT NULL, " +
+            "`status` TEXT NOT NULL, `summary` TEXT NOT NULL, `model` TEXT NOT NULL, `manual` INTEGER NOT NULL)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_learning_log_at` ON `learning_log` (`at`)")
     }
 }
 

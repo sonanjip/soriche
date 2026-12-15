@@ -3,6 +3,9 @@ package io.github.taehunkim.soriche.learning
 import android.content.Context
 import androidx.room.withTransaction
 import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import io.github.taehunkim.ondolsaem.sdk.IdlePreset
 import io.github.taehunkim.soriche.DAY
@@ -53,8 +56,13 @@ class DeferredClassificationWorker(context: Context, params: WorkerParameters) :
                 finally { watcher.cancel() }
             }
             Result.success()
+        } catch (e: TimeoutCancellationException) {
+            app.recordFailure(Failure.DEFERRED, "CLASSIFY", e)
+            Result.retry()
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { Result.retry() }
+        catch (e: Exception) {
+            if (app.recordFailure(Failure.DEFERRED, "CLASSIFY", e).permanent) Result.success() else Result.retry()
+        }
     }
 }
 
@@ -63,8 +71,8 @@ class LearningWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private val dao get() = app.dao
     override suspend fun doWork(): Result = runWhenIdle { app.idle.isIdle(IdlePreset.NORMAL) }
 
-    internal suspend fun runWhenIdle(idle: () -> Boolean): Result {
-        if (!idle() || !app.configuration().learning) return Result.success()
+    internal suspend fun runWhenIdle(force: Boolean = false, idle: () -> Boolean): Result {
+        if (!force && (!idle() || !app.configuration().learning)) return Result.success()
         return try {
             coroutineScope {
                 val learning = async { learn(idle) }
@@ -83,13 +91,64 @@ class LearningWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 finally { watcher.cancel() }
             }
             Result.success()
-        } catch (_: TimeoutCancellationException) {
-            Result.retry()
+        } catch (e: TimeoutCancellationException) {
+            fail(e)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
-            Result.retry()
+        } catch (e: Exception) {
+            fail(e)
         }
+    }
+
+    /** Set when [learn] ends without a pass because there was nothing to learn from (for a pass the user started). */
+    @Volatile private var skip: String? = null
+    @Volatile private var manual = false
+
+    /** Saves the result of a finished pass and adds it to the learning log, also when nothing changed. */
+    private suspend fun finishRun(run: LearningRun) {
+        dao.run(run)
+        dao.learningLog(LearningLog(at = System.currentTimeMillis(), status = run.status, summary = run.proposal,
+            model = run.model, manual = manual))
+        app.dao.capLearningLog()
+    }
+
+    /** The "Learn now" button: a pass without the idle and charging conditions. Tells the user what came of it. */
+    internal suspend fun runNow(): Result {
+        manual = true
+        skip = null
+        val before = dao.run()
+        val result = if (app.configuration().learning) runWhenIdle(force = true) { true }
+            else Result.success().also { skip = "SKIPPED_DISABLED" }
+        val status = skip
+        val after = dao.run()
+        app.notice.value = when {
+            result == Result.retry() -> applicationContext.getString(R.string.learn_now_failed)
+            status != null -> {
+                dao.learningLog(LearningLog(at = System.currentTimeMillis(), status = status, summary = "", model = "", manual = true))
+                applicationContext.getString(when (status) {
+                    "SKIPPED_DISABLED" -> R.string.learn_now_disabled
+                    "SKIPPED_EARLY" -> R.string.learn_now_early
+                    else -> R.string.learn_now_not_enough
+                })
+            }
+            after == null || after == before -> applicationContext.getString(R.string.learn_now_interrupted)
+            else -> applicationContext.getString(when (after.status) {
+                "APPLIED" -> R.string.run_applied
+                "REJECTED" -> R.string.run_rejected
+                "SUGGESTED" -> R.string.run_suggested
+                else -> R.string.run_unchanged
+            })
+        }
+        return result
+    }
+
+    /** The step of [learn] in progress, so that a failure says where it happened. */
+    @Volatile private var stage = "MODEL"
+
+    /** A permanent failure (e.g. the prompt is too long for the model) is noted and tried again next period, without backoff. */
+    private suspend fun fail(e: Exception): Result {
+        android.util.Log.w("Learning", "learning failed at $stage", e)
+        return if (app.recordFailure(Failure.LEARNING, stage, e).permanent) Result.success() else Result.retry()
     }
 
     private data class ClassificationTask(
@@ -112,11 +171,14 @@ class LearningWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     private suspend fun learn(idle: () -> Boolean) {
         val now = System.currentTimeMillis()
+        stage = "MODEL"
         val decisionModel = withTimeout(15_000) { app.models.decisionModel() }
         val batch = app.gate.withLock {
             val config = app.invalidateModelDefaults(app.configuration(), decisionModel)
             val run = dao.run() ?: return
-            if (!config.learning || !idle() || run.firstCapture == 0L || now - run.firstCapture < DAY) return
+            if (!config.learning) { skip = "SKIPPED_DISABLED"; return }
+            if (!idle()) return
+            if (run.firstCapture == 0L || now - run.firstCapture < DAY) { skip = "SKIPPED_EARLY"; return }
             val rows = eligible(config, decisionModel, now)
             val processed = JSONObject(run.processed)
             fun fresh(sample: Sample) = sample.id > maxOf(run.cursor, processed.optLong(scopeKey(sample.identity, sample.category)))
@@ -139,7 +201,8 @@ class LearningWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     row.correctedCategory in validCategoryIds
             }
             if (selected == null) {
-                val clsTarget = selectClassificationTask(config, recentCorrections, allSnapshots, processed) ?: return
+                val clsTarget = selectClassificationTask(config, recentCorrections, allSnapshots, processed)
+                    ?: run { skip = "SKIPPED_NOT_ENOUGH"; return }
                 val pending = run.copy(boundary = boundary, status = "RUNNING", proposal = "")
                 dao.run(pending)
                 return@withLock Batch(config, pending, emptyMap(), emptyList(), recentCorrections.take(8), clsTarget)
@@ -154,6 +217,7 @@ class LearningWorker(context: Context, params: WorkerParameters) : CoroutineWork
             Batch(config, pending, mapOf(selected.toPair()), corrections, classificationCorrections)
         }
 
+        stage = "PROPOSE"
         val (model, output) = app.models.propose(prompt(batch))
         val proposal = Proposal.parse(output)
 
@@ -171,6 +235,7 @@ class LearningWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     }
                 byLife.entries.map { it.key to it.value }
             }
+            stage = "CONDITION"
             val (scoredModel, scores) = app.models.scoreCondition(entries.map { it.second }, proposal.aiCondition)
             if (scoredModel != decisionModel || scores.size != entries.size) null
             else {
@@ -182,6 +247,7 @@ class LearningWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
         } else null
 
+        stage = "VALIDATE"
         val latestModel = withTimeout(15_000) { app.models.decisionModel() }
         var updated = false
         val noticeLines = mutableListOf<String>()
@@ -292,7 +358,7 @@ class LearningWorker(context: Context, params: WorkerParameters) : CoroutineWork
                         )
                     }
                     val persisted = nextRun.copy(proposal = summary?.toJson().orEmpty())
-                    dao.run(if (validCls != null && !updated) persisted.copy(status = "UNCHANGED") else persisted)
+                    finishRun(if (validCls != null && !updated) persisted.copy(status = "UNCHANGED") else persisted)
                 }
                 if (updated) app.ruleNotice(noticeLines)
                 return@withLock
@@ -481,7 +547,7 @@ class LearningWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 }
                 // Persist only validated fields, which contain no copied prompt or model-generated prose.
                 val persisted = nextRun.copy(proposal = summary?.toJson().orEmpty())
-                dao.run(if (decision != null && !updated) persisted.copy(status = "UNCHANGED") else persisted)
+                finishRun(if (decision != null && !updated) persisted.copy(status = "UNCHANGED") else persisted)
             }
         }
         if (updated) app.ruleNotice(noticeLines)
@@ -786,4 +852,51 @@ class LearningWorker(context: Context, params: WorkerParameters) : CoroutineWork
             matchedAiConditions = matchedAi,
         ).action
     }
+}
+
+/** "Learn now": one learning pass without the idle and charging conditions. */
+class ManualLearningWorker(context: Context, private val params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        LearningWorker(applicationContext, params).runNow()
+        return Result.success()
+    }
+}
+
+/** "Classify now": classifies the notifications that wait for the idle, charging time. */
+class ManualClassificationWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val app = applicationContext as SoricheApp
+        val before = app.dao.pending()
+        return try {
+            // The first request after the decision model was unloaded can run into its load time; the next one is warm.
+            try { app.classifyDeferred { true } }
+            catch (e: TimeoutCancellationException) {
+                app.recordFailure(Failure.DEFERRED, "CLASSIFY", e)
+                app.classifyDeferred { true }
+            }
+            val left = app.dao.pending()
+            app.notice.value = applicationContext.getString(R.string.classify_now_done, before - left, before)
+            Result.success()
+        } catch (e: TimeoutCancellationException) {
+            val kind = app.recordFailure(Failure.DEFERRED, "CLASSIFY", e)
+            app.notice.value = applicationContext.getString(R.string.classify_now_failed, applicationContext.getString(kind.label))
+            Result.success()
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            val kind = app.recordFailure(Failure.DEFERRED, "CLASSIFY", e)
+            app.notice.value = applicationContext.getString(R.string.classify_now_failed, applicationContext.getString(kind.label))
+            Result.success()
+        }
+    }
+}
+
+object ManualWork {
+    const val LEARN = "manual-learn"
+    const val CLASSIFY = "manual-classify"
+
+    fun learn(context: Context) = WorkManager.getInstance(context).enqueueUniqueWork(
+        LEARN, ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<ManualLearningWorker>().build())
+
+    fun classify(context: Context) = WorkManager.getInstance(context).enqueueUniqueWork(
+        CLASSIFY, ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<ManualClassificationWorker>().build())
 }

@@ -27,6 +27,10 @@ When upgrading, apps previously marked as active app exceptions are deselected i
 
 To correct a category, open an archived notification and choose **Change category**. You can restore its original category later. With learning enabled, Soriche can reuse an unambiguous correction for future notifications with the same normalized text from the same app profile and channel. It keeps the original notification when applying that correction. The idle learner treats the correction as classification context.
 
+**Settings** has four sub tabs: Connection, Cleanup, Learning and Archive. **Settings → Learning → View AI task failures** lists failed learning and classification attempts with the reason (for example, a request longer than the model accepts).
+
+**Settings → Cleanup → Classify now** classifies the notifications that wait for charging and idle time. **Settings → Learning → Learn now** runs one learning pass right away, and **Learning history** lists every finished pass, also those that changed nothing.
+
 **Settings → Test decision model** sends a short sample to OndolSaem. The archive shows when a notification was protected, when classification failed, and when the model answered without a confident category.
 
 Classification compares the notification text (app name, title, body, conversation) against every category except **Other** and picks the highest score. When no category reaches 0.50 the result is marked uncertain, filed under **Other**, and the original is kept. For chat notifications, the app's own group-conversation flag decides between **Personal messages** and **Group messages**. With the default decision model (mDeBERTa NLI), ads are recognized reliably when they carry an ad label such as Korean "(광고)" or "(Ad)"; English ads without a label often stay uncertain.

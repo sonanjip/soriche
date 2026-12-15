@@ -42,7 +42,7 @@ import kotlinx.coroutines.launch
 
 internal val archiveLock = booleanPreferencesKey("archive_lock")
 
-private enum class SettingsPage { MAIN, APPS, KEYWORDS }
+private enum class SettingsPage { MAIN, APPS, KEYWORDS, FAILURES, RUNS }
 
 private val setupComplete = booleanPreferencesKey("setup_complete")
 
@@ -127,6 +127,7 @@ class MainActivity : AppCompatActivity() {
         val records = if (canRead) app.dao.observe().collectAsStateWithLifecycle(emptyList()).value else emptyList()
         var tab by rememberSaveable { mutableIntStateOf(0) }
         var settingsPage by rememberSaveable { mutableStateOf(SettingsPage.MAIN) }
+        var settingsTab by rememberSaveable { mutableIntStateOf(0) }
         var reopenSetup by rememberSaveable { mutableStateOf(false) }
         var selected by remember { mutableStateOf<String?>(null) }
         val scope = rememberCoroutineScope()
@@ -217,6 +218,8 @@ class MainActivity : AppCompatActivity() {
                 val title = when {
                     !onSettingsPage -> tabs[tab].first
                     settingsPage == SettingsPage.APPS -> R.string.managed
+                    settingsPage == SettingsPage.FAILURES -> R.string.failures_title
+                    settingsPage == SettingsPage.RUNS -> R.string.learning_log_title
                     else -> R.string.exceptions
                 }
                 if (onSettingsPage) TextButton(onClick = returnToSettings) { Text(stringResource(R.string.settings_back)) }
@@ -236,12 +239,17 @@ class MainActivity : AppCompatActivity() {
                     else -> when (settingsPage) {
                         SettingsPage.APPS -> ManagedAppsPanel(app, config, ::mutate)
                         SettingsPage.KEYWORDS -> KeywordPanel(app, config, records, ::mutate)
+                        SettingsPage.FAILURES -> FailuresPanel(app)
+                        SettingsPage.RUNS -> LearningLogPanel(app, config)
                         SettingsPage.MAIN -> SettingsPanel(app, config, connected, locked, canRead,
+                            tab = settingsTab, onTab = { settingsTab = it },
                             access = ::openNotificationAccess,
                             notifications = ::allowNotifications,
                             setup = { reopenSetup = true },
                             manageApps = { settingsPage = SettingsPage.APPS },
                             exceptions = { settingsPage = SettingsPage.KEYWORDS },
+                            failures = { settingsPage = SettingsPage.FAILURES },
+                            runs = { settingsPage = SettingsPage.RUNS },
                             host = { open(OndolSaem.approvalIntent()) },
                             lock = { enabled ->
                                 when {

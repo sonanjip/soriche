@@ -7,6 +7,8 @@ import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.testing.TestListenableWorkerBuilder
+import io.github.taehunkim.soriche.archive.Failure
+import io.github.taehunkim.soriche.archive.FailureKind
 import io.github.taehunkim.soriche.archive.LearningRun
 import io.github.taehunkim.soriche.archive.Observation
 import io.github.taehunkim.soriche.archive.Snapshot
@@ -38,12 +40,14 @@ class LearningWorkerTest {
     private var dynamicAnswer = false
     private var dynamicAction = "REMOVE"
     private var decisionModelId = "fake@1"
+    private var proposeError: Exception? = null
     private var conditionScorer: (String, String) -> Float = { _, _ -> 0f }
 
     @Before fun prepare() = runBlocking {
         app.clear()
         app.edit { app.initial.copy(managed = setOf(identity)) }
         decisionModelId = "fake@1"
+        proposeError = null
         dynamicAnswer = false
         dynamicAction = "REMOVE"
         conditionScorer = { _, _ -> 0f }
@@ -58,6 +62,7 @@ class LearningWorkerTest {
             override suspend fun propose(data: String): Pair<String, String> {
                 prompt = data
                 calls.incrementAndGet()
+                proposeError?.let { throw it }
                 inFlight.complete(Unit)
                 if (block) awaitCancellation()
                 val output = if (dynamicAnswer) {
@@ -334,6 +339,41 @@ class LearningWorkerTest {
             app.dao.put(row)
             app.dao.event(Observation(life = row.life, revision = row.revision, at = now, kind = "USER_DISMISSED", reason = 2))
         }
+    }
+
+    @Test fun aPermanentFailureIsLoggedAndNotRetriedWithBackoff(): Unit = runBlocking {
+        seed(20)
+        proposeError = io.github.taehunkim.ondolsaem.sdk.HostCallException(io.github.taehunkim.ondolsaem.sdk.OndolSaem.Errors.INPUT_TOO_LONG, "too long")
+        val result = worker().runWhenIdle { true }
+        assertEquals(androidx.work.ListenableWorker.Result.success(), result)
+        val logged = app.dao.lastFailure(Failure.LEARNING, FailureKind.INPUT_TOO_LONG.name)
+        assertEquals("PROPOSE", checkNotNull(logged).stage)
+        assertEquals(1, logged.count)
+        assertTrue(app.configuration().rules.isEmpty())
+        // The same failure again merges into the same row.
+        worker().runWhenIdle { true }
+        assertEquals(2, checkNotNull(app.dao.lastFailure(Failure.LEARNING, FailureKind.INPUT_TOO_LONG.name)).count)
+    }
+
+    @Test fun everyFinishedPassIsLoggedAlsoWhenNothingChanged(): Unit = runBlocking {
+        seed(20)
+        worker().runWhenIdle { true }
+        assertEquals(1, app.dao.observeLearningLog().first().size)
+        assertEquals("APPLIED", app.dao.observeLearningLog().first().single().status)
+    }
+
+    @Test fun learnNowSaysWhyThereIsNothingToLearn(): Unit = runBlocking {
+        worker().runNow()
+        assertEquals("SKIPPED_EARLY", app.dao.observeLearningLog().first().first().status)
+        assertTrue(app.dao.observeLearningLog().first().first().manual)
+    }
+
+    @Test fun aTransientFailureIsLoggedAndRetried(): Unit = runBlocking {
+        seed(20)
+        proposeError = io.github.taehunkim.ondolsaem.sdk.HostCallException(io.github.taehunkim.ondolsaem.sdk.OndolSaem.Errors.MODEL_BUSY, "0:busy")
+        val result = worker().runWhenIdle { true }
+        assertEquals(androidx.work.ListenableWorker.Result.retry(), result)
+        assertEquals(1, app.dao.lastFailure(Failure.LEARNING, FailureKind.BUSY.name)?.count)
     }
 
     @Test fun interruptionPreservesBatchAndRetriesWithTheSameEvidence(): Unit = runBlocking {

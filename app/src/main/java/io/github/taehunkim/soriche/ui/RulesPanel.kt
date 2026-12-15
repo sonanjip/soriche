@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.taehunkim.soriche.R
 import io.github.taehunkim.soriche.*
+import io.github.taehunkim.soriche.archive.Failure
 import io.github.taehunkim.soriche.archive.LearningRun
 import io.github.taehunkim.soriche.archive.RuleVersion
 import io.github.taehunkim.soriche.archive.Snapshot
@@ -47,6 +48,7 @@ internal fun RulesPanel(
     val reason = stringResource(R.string.edit)
     val addRule = stringResource(R.string.new_rule)
     val run by app.dao.observeRun().collectAsStateWithLifecycle(null)
+    val failures by app.dao.observeFailures().collectAsStateWithLifecycle(emptyList())
     var activeModel by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(config.version) {
         activeModel = runCatching { app.models.decisionModel() }.getOrNull()
@@ -65,6 +67,10 @@ internal fun RulesPanel(
             hasUnreadHistory = versions.any { it.unread },
             onOpenHistory = onOpenHistory,
         )
+        failures.firstOrNull { it.task == Failure.LEARNING }?.let { failed ->
+            Text(stringResource(R.string.failure_last_learning, stringResource(failed.reason)),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
         config.defaultProposals.forEach { proposal ->
             val categoryName = config.categories.find { it.id == proposal.category }?.name ?: proposal.category
             OutlinedCard(Modifier.fillMaxWidth()) {

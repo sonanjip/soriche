@@ -54,7 +54,7 @@ class SoricheApp : Application() {
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     internal val gate = Mutex()
     internal val db by lazy { Room.databaseBuilder(this, ArchiveDatabase::class.java, "archive")
-        .addMigrations(archiveMigration1To2, archiveMigration2To3, archiveMigration3To4, archiveMigration4To5, archiveMigration5To6).build() }
+        .addMigrations(archiveMigration1To2, archiveMigration2To3, archiveMigration3To4, archiveMigration4To5, archiveMigration5To6, archiveMigration6To7, archiveMigration7To8).build() }
     internal val dao get() = db.dao()
     internal val assets by lazy { Assets(this) }
     internal val client by lazy { OndolSaemClient(this) }
@@ -232,6 +232,30 @@ class SoricheApp : Application() {
         val cutoff = now - configuration().retentionDays * DAY
         dao.expired(cutoff).forEach { deleteLocked(it) }
         dao.pruneEvents(now - 30 * DAY)
+        dao.pruneFailures(cutoff)
+        dao.pruneLearningLog(cutoff)
+        dao.capLearningLog()
+    }
+
+    /**
+     * Remembers a failed AI task so the settings can show it. Only the error's class and message are kept. Returns the
+     * kind, whose [FailureKind.permanent] tells the caller whether retrying with backoff can help.
+     */
+    internal suspend fun recordFailure(task: String, stage: String, error: Throwable, model: String? = null): FailureKind {
+        val kind = FailureKind.from(error)
+        val now = System.currentTimeMillis()
+        val message = (error.message ?: "").take(200)
+        val code = (error as? io.github.taehunkim.ondolsaem.sdk.HostCallException)?.code
+        runCatching {
+            val last = dao.lastFailure(task, kind.name)
+            if (last != null && now - last.at < Failure.MERGE_WINDOW) {
+                dao.updateFailure(last.copy(at = now, stage = stage, model = model ?: last.model, message = message, count = last.count + 1))
+            } else {
+                dao.failure(Failure(at = now, task = task, stage = stage, kind = kind.name, code = code, model = model,
+                    message = "${error.javaClass.simpleName}: $message".trim().take(240)))
+            }
+        }
+        return kind
     }
 
     internal suspend fun delete(life: String) = gate.withLock { dao.snapshot(life)?.let { deleteLocked(it) } }
@@ -247,6 +271,8 @@ class SoricheApp : Application() {
         db.withTransaction {
             dao.clear()
             dao.clearHistory()
+            dao.clearFailures()
+            dao.clearLearningLog()
             dao.run(LearningRun(cursor = dao.lastEvent()))
             change(configuration()) {
                 it.copy(
@@ -479,9 +505,9 @@ class SoricheApp : Application() {
                 } finally { watcher.cancel() }
             } else models.evaluate(snapshot, config.categories, aiConditions)
         }
-        catch (e: TimeoutCancellationException) { issue = DecisionIssue.from(e); null }
+        catch (e: TimeoutCancellationException) { issue = DecisionIssue.from(e); recordFailure(Failure.CLASSIFY, "EVALUATE", e); null }
         catch (e: CancellationException) { throw e }
-        catch (e: Exception) { issue = DecisionIssue.from(e); null }
+        catch (e: Exception) { issue = DecisionIssue.from(e); recordFailure(Failure.CLASSIFY, "EVALUATE", e); null }
 
         gate.withLock {
             val row = dao.snapshot(snapshot.life)?.takeIf { it.revision == snapshot.revision } ?: return@withLock

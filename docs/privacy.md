@@ -26,6 +26,10 @@ For chat notifications, Soriche also stores whether the app marked the conversat
 
 대화형 알림은 앱이 단체 대화로 표시했는지도 함께 저장합니다. 개인연락과 단체연락을 구분하는 데만 씁니다.
 
+Soriche keeps a failure log of AI tasks (learning and classification): when it failed, which task and step, the kind of error, the model id and a short error message. It never contains notification text, prompts or model output. The learning history keeps the same validated rule summary that the Rules tab shows (app, category, channel or topic condition, action, counts) for each finished learning pass, also when nothing changed, and goes with the retention period and Clear all. It is deleted with the retention period and by Clear all.
+
+실패 내역은 AI 작업(학습·분류)이 실패한 시각, 작업과 단계, 오류 종류, 모델 id, 짧은 오류 메시지만 저장합니다. 알림 내용·프롬프트·모델 출력은 담지 않으며, 보관 기간이 지나거나 전체 삭제하면 지워집니다.
+
 The removal summary is Soriche's own notification. It shows the app names, categories and titles of notifications Soriche removed; on the lock screen it shows only the count.
 
 정리 요약 알림은 소리체 자체 알림입니다. 소리체가 지운 알림의 앱 이름·카테고리·제목을 보여 주며, 잠금 화면에는 개수만 표시합니다.
