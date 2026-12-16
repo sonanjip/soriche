@@ -12,7 +12,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.taehunkim.soriche.R
 import io.github.taehunkim.soriche.*
-import io.github.taehunkim.soriche.archive.Failure
 import io.github.taehunkim.soriche.archive.LearningRun
 import io.github.taehunkim.soriche.archive.RuleVersion
 import io.github.taehunkim.soriche.archive.Snapshot
@@ -48,7 +47,7 @@ internal fun RulesPanel(
     val reason = stringResource(R.string.edit)
     val addRule = stringResource(R.string.new_rule)
     val run by app.dao.observeRun().collectAsStateWithLifecycle(null)
-    val failures by app.dao.observeFailures().collectAsStateWithLifecycle(emptyList())
+    val learningFailure by remember(app) { app.dao.observeCurrentLearningFailure() }.collectAsStateWithLifecycle(null)
     var activeModel by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(config.version) {
         activeModel = runCatching { app.models.decisionModel() }.getOrNull()
@@ -67,14 +66,19 @@ internal fun RulesPanel(
             hasUnreadHistory = versions.any { it.unread },
             onOpenHistory = onOpenHistory,
         )
-        failures.firstOrNull { it.task == Failure.LEARNING }?.let { failed ->
+        learningFailure?.let { failed ->
             Text(stringResource(R.string.failure_last_learning, stringResource(failed.reason)),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
+        if (config.defaultProposals.isNotEmpty()) Heading(R.string.rules_pending_review)
         config.defaultProposals.forEach { proposal ->
             val categoryName = config.categories.find { it.id == proposal.category }?.name ?: proposal.category
-            OutlinedCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            OutlinedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.default_proposal, categoryName,
                         stringResource(proposal.fromAction.label), stringResource(proposal.action.label)),
                         style = MaterialTheme.typography.titleMedium)
@@ -206,6 +210,12 @@ internal fun RulesPanel(
                 val appLabel = item.app?.let { appName(it, config.managed.count { candidate -> candidate.pkg == it.pkg } > 1) }
                     ?: stringResource(R.string.all)
                 val categoryLabel = config.categories.find { it.id == item.category }?.name ?: stringResource(R.string.all)
+                val paused = item.id in config.paused
+                Text(
+                    stringResource(if (paused) R.string.paused else item.action.label),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
                 Text(stringResource(R.string.rule_app_condition, appLabel))
                 Text(if (item.category == null) stringResource(R.string.rule_all_categories)
                     else stringResource(R.string.rule_category_condition, categoryLabel))
@@ -214,8 +224,6 @@ internal fun RulesPanel(
                 }
                 item.contains?.let { Text(stringResource(R.string.rule_keyword_condition, it)) }
                 item.aiCondition?.let { Text(stringResource(R.string.rule_ai_condition, it)) }
-                val paused = item.id in config.paused
-                Text(stringResource(if (paused) R.string.paused else item.action.label))
                 if (item.pinned) Text(stringResource(R.string.pinned))
                 if (records.isNotEmpty() && item.aiCondition == null) {
                     val matchedCount = remember(records, item) {

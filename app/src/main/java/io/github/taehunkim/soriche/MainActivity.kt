@@ -82,7 +82,7 @@ class MainActivity : AppCompatActivity() {
         if (savedInstanceState == null) handle(intent)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
-            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
+            io.github.taehunkim.soriche.ui.theme.AppTheme {
                 Root()
             }
         }

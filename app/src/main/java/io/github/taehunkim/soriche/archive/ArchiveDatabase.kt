@@ -152,6 +152,15 @@ interface ArchiveDao {
     @Update suspend fun updateFailure(failure: Failure)
     @Query("SELECT * FROM failures WHERE task = :task AND kind = :kind ORDER BY at DESC LIMIT 1") suspend fun lastFailure(task: String, kind: String): Failure?
     @Query("SELECT * FROM failures ORDER BY at DESC LIMIT 100") fun observeFailures(): Flow<List<Failure>>
+    @Query("""
+        SELECT * FROM failures
+        WHERE task = 'LEARNING' AND at > COALESCE(
+            (SELECT MAX(at) FROM learning_log WHERE status IN ('APPLIED', 'SUGGESTED', 'REJECTED', 'UNCHANGED')), -1
+        )
+        ORDER BY at DESC, id DESC LIMIT 1
+    """)
+    fun observeCurrentLearningFailure(): Flow<Failure?>
+
     @Query("DELETE FROM failures WHERE at < :cutoff") suspend fun pruneFailures(cutoff: Long)
     @Query("DELETE FROM failures") suspend fun clearFailures()
     @Insert suspend fun learningLog(entry: LearningLog)

@@ -112,7 +112,7 @@
     <string name="run_running">Learning in progress or waiting for idle</string>
     <string name="run_applied">Latest learning result applied</string>
     <string name="run_rejected">Latest learning result failed validation</string>
-    <string name="run_suggested">Suggestion requires manual review</string>
+    <string name="run_suggested">Candidate did not pass validation</string>
     <string name="narrow_rule">Add a narrow keep rule</string>
     <string name="no_apps">No other launchable apps found. Reopen Settings to refresh the list.</string>
     <string name="archive_delete">Delete this archived notification and its observations?</string>
@@ -335,7 +335,7 @@
     <string name="learning_log_manual">started by you</string>
     <string name="learning_log_auto">automatic</string>
     <string name="log_status_applied">Applied</string>
-    <string name="log_status_suggested">Waiting for your review</string>
+    <string name="log_status_suggested">Candidate did not pass validation</string>
     <string name="log_status_unchanged">Checked, no change</string>
     <string name="log_status_rejected">Failed validation</string>
     <string name="log_status_skipped_disabled">Skipped: learning is off</string>
@@ -348,4 +348,7 @@
     <string name="classify_now_none">No notifications are waiting for classification.</string>
     <string name="classify_now_done">Classified %1$d of %2$d waiting notifications.</string>
     <string name="classify_now_failed">Classification failed: %1$s</string>
+    <string name="archive_observation_mode">Observation mode</string>
+    <string name="rules_pending_review">Changes awaiting review</string>
+    <string name="archive_reminder_pending">Reminder pending</string>
 </resources>

@@ -112,7 +112,7 @@
     <string name="run_running">학습 중 또는 유휴 대기 중</string>
     <string name="run_applied">최근 학습 결과 적용됨</string>
     <string name="run_rejected">최근 학습 결과 검증 실패</string>
-    <string name="run_suggested">수동 검토가 필요한 제안</string>
+    <string name="run_suggested">검증 기준을 충족하지 못한 제안</string>
     <string name="narrow_rule">좁은 유지 규칙 추가</string>
     <string name="no_apps">실행 가능한 다른 앱이 없습니다. 설정을 다시 열어 목록을 갱신하세요.</string>
     <string name="archive_delete">이 보관 알림과 관련 관찰 기록을 삭제할까요?</string>
@@ -332,7 +332,7 @@
     <string name="learning_log_manual">직접 실행</string>
     <string name="learning_log_auto">자동</string>
     <string name="log_status_applied">적용됨</string>
-    <string name="log_status_suggested">검토 대기</string>
+    <string name="log_status_suggested">검증 미통과</string>
     <string name="log_status_unchanged">확인했고 변경 없음</string>
     <string name="log_status_rejected">검증 실패</string>
     <string name="log_status_skipped_disabled">건너뜀: 학습이 꺼져 있음</string>
@@ -345,4 +345,7 @@
     <string name="classify_now_none">분류를 기다리는 알림이 없습니다.</string>
     <string name="classify_now_done">대기 중이던 알림 %2$d개 중 %1$d개를 분류했습니다.</string>
     <string name="classify_now_failed">분류에 실패했습니다: %1$s</string>
+    <string name="archive_observation_mode">관찰 모드</string>
+    <string name="rules_pending_review">검토 대기 중인 변경</string>
+    <string name="archive_reminder_pending">다시 알림 대기 중</string>
 </resources>

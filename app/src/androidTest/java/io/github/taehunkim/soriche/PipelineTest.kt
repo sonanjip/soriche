@@ -218,8 +218,9 @@ class PipelineTest {
 
         await(post(), "REMOVED")
         withTimeout(5_000) { while (summaries() == 0) delay(25) }
-        val moved = checkNotNull(app.preferences.data.first()[digestSince])
-        assertTrue(moved > since)
+        val moved = withTimeout(5_000) {
+            checkNotNull(app.preferences.data.first { (it[digestSince] ?: since) > since }[digestSince])
+        }
         manager.cancel("removal-digest", 1)
 
         await(post(), "REMOVED")

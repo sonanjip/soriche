@@ -58,6 +58,19 @@ internal fun ArchiveList(
     }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+            ) {
+                Text(
+                    stringResource(if (config.automatic) R.string.automatic else R.string.archive_observation_mode),
+                    modifier = Modifier.padding(16.dp),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+        }
+        item {
             Field(R.string.search, query) { query = it }
             Column {
                 Choice(stringResource(R.string.app), apps[source] ?: all,
@@ -72,22 +85,43 @@ internal fun ArchiveList(
         }
         if (shown.isEmpty()) item { Text(stringResource(R.string.empty)) }
         items(shown, key = Snapshot::life) { row ->
-            Card(onClick = { select(row.life) }) {
-                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("${row.appLabel} · ${date(row.postedAt)}", style = MaterialTheme.typography.labelMedium)
+            Card(onClick = { select(row.life) }, shape = MaterialTheme.shapes.large) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(row.appLabel, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                     Text(row.title.ifBlank { row.appLabel }, style = MaterialTheme.typography.titleMedium)
+                    val categoryName = config.categories.find { it.id == row.displayCategory }?.name
+                    Text(
+                        listOfNotNull(date(row.postedAt).takeIf { it.isNotBlank() }, categoryName).joinToString(" · "),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     val latest = if (row.format == "conversation") JSONArray(row.conversation).objects().lastOrNull() else null
                     Text(latest?.let { "${it.optString("sender")} · ${it.optString("text")}" } ?: row.body,
                         maxLines = 3, overflow = TextOverflow.Ellipsis)
                     if (row.format == "custom") Text(stringResource(R.string.custom), style = MaterialTheme.typography.labelMedium)
                     Asset(app, row.image, Modifier.fillMaxWidth().heightIn(max = 144.dp), row.title)
                     Progress(row)
-                    val label = config.categories.find { it.id == row.displayCategory }?.name
-                    Text(listOfNotNull(label, outcomeLabel(row.result)).joinToString(" · "),
-                        style = MaterialTheme.typography.labelMedium)
+                    OutcomeBadge(row.result)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun OutcomeBadge(result: String) {
+    val colors = MaterialTheme.colorScheme
+    val (background, foreground) = when (result) {
+        "REMOVED" -> colors.primaryContainer to colors.onPrimaryContainer
+        "AI_PENDING", "REMOVE_REQUESTED", "REMINDER_REQUESTED" -> colors.tertiaryContainer to colors.onTertiaryContainer
+        else -> colors.surfaceContainerHighest to colors.onSurface
+    }
+    Surface(shape = MaterialTheme.shapes.extraLarge, color = background, contentColor = foreground) {
+        Text(
+            outcomeLabel(result),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            style = MaterialTheme.typography.labelLarge,
+        )
     }
 }
 
@@ -117,6 +151,9 @@ internal fun ArchiveDetail(app: SoricheApp, config: Configuration, row: Snapshot
             }
         }
         Text(row.title, style = MaterialTheme.typography.headlineSmall)
+        Heading(R.string.outcome)
+        OutcomeBadge(row.result)
+        if (row.aiPending && row.result != "AI_PENDING") Text(stringResource(R.string.ai_pending))
         if (row.body.isNotBlank()) Text(row.body)
         if (row.format == "custom") Text(stringResource(R.string.custom))
         Progress(row)
@@ -131,8 +168,6 @@ internal fun ArchiveDetail(app: SoricheApp, config: Configuration, row: Snapshot
             }
         }
         if (row.assetsIncomplete) Text(stringResource(R.string.asset_missing))
-        Text(outcomeLabel(row.result))
-        if (row.aiPending && row.result != "AI_PENDING") Text(stringResource(R.string.ai_pending))
         if (!row.observedFromPost) Text(stringResource(R.string.observation_gap))
         val categoryLabel = config.categories.find { it.id == row.displayCategory }?.name
             ?: stringResource(R.string.classification_unassigned)
@@ -285,7 +320,8 @@ private fun outcomeLabel(result: String): String = when (result) {
         "KEPT_FROM_CORRECTION" -> R.string.classification_match_kept
         "REMOVED" -> R.string.removed
         "REMINDED" -> R.string.reminded
-        "REMINDER_BLOCKED", "REMINDER_REQUESTED" -> R.string.reminder_blocked
+        "REMINDER_BLOCKED" -> R.string.reminder_blocked
+        "REMINDER_REQUESTED" -> R.string.archive_reminder_pending
         "REMOVE_REQUESTED" -> R.string.remove_pending
         "REMOVAL_NOT_CONFIRMED" -> R.string.remove_failed
         else -> DecisionIssue.entries.firstOrNull { it.name == result }?.label ?: R.string.archived

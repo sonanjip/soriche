@@ -7,15 +7,18 @@
 Soriche archives notifications from selected Android apps and uses OndolSaem to classify them on the device. It starts in observation mode. Automatic cleanup can keep an original, archive and remove it, or keep it and post one additional notification. Cleanup acts after Android posts the original.
 
 <p>
-<img src="docs/images/demo.gif" width="260" alt="Chats, an order update and an ad are classified on the phone; after the shop's ads are swiped away repeatedly, the on-device LLM learns a rule and the next ad is archived and removed automatically">
+<img src="docs/images/demo.gif" width="260" alt="Review an observation outcome in the archive and correct its notification category.">
+<img src="docs/images/demo-auto-cleanup.gif" width="260" alt="See a sample notification automatically removed by a rule and open its archive entry.">
 </p>
+
+Observation and automatic cleanup are shown separately using sample notifications.
 
 On first launch, Soriche opens a setup guide. You can reopen it in **Settings**. The theme follows Android, and **Settings → Language** lets you follow the system or pick English or Korean. Screenshots and screen recording are available by default. Enabling the optional archive lock blocks both inside Soriche.
 
 1. Download the APK from [Releases](https://github.com/sonanjip/soriche/releases) (Android 10+). It is signed with the same key as the other [sonanjip](https://github.com/sonanjip) apps. A release build cannot be installed over a debug build: uninstall that first.
 2. Install OndolSaem and prepare its decision and chat models. In Soriche Settings, check model readiness to request OndolSaem approval, then open OndolSaem and approve Soriche.
 3. Open **Notification access** in Soriche Settings and enable Soriche in Android. Open **Settings → Managed apps** to choose apps individually or in bulk. When you search, bulk actions apply to the matching apps. The initial selection is empty.
-4. Review the archive and classification results. Edit categories and rules under **Rules**, then enable **Automatic cleanup** when ready. Android controls whether Soriche can post its own alerts.
+4. Check the current mode above the archive filters. Each notification card shows its source, title and recorded outcome. Open it to review the decision and correct a category. Edit categories and rules under **Rules**, then enable **Automatic cleanup** when ready. Android controls whether Soriche can post its own alerts.
 5. Open **Settings → Exception keywords** and add a keyword to keep originals and skip AI. Keywords match normalized text in the title, expanded body, and conversation messages. A keyword can cover all managed apps or selected profiles and packages.
 6. If a removed notification should have stayed, open it and select **Wrongly removed**. Soriche immediately pauses the responsible rule. Review the affected scope under **Rules**, or add a more specific keep rule from the archived item.
 
@@ -28,6 +31,8 @@ When upgrading, apps previously marked as active app exceptions are deselected i
 To correct a category, open an archived notification and choose **Change category**. You can restore its original category later. With learning enabled, Soriche can reuse an unambiguous correction for future notifications with the same normalized text from the same app profile and channel. It keeps the original notification when applying that correction. The idle learner treats the correction as classification context.
 
 **Settings** has four sub tabs: Connection, Cleanup, Learning and Archive. **Settings → Learning → View AI task failures** lists failed learning and classification attempts with the reason (for example, a request longer than the model accepts).
+
+The **Rules** tab shows **Apply** and **Reject** for pending category defaults. A candidate that fails validation is recorded in Learning history. The Rules warning clears after a completed learning pass, and past failures remain in **View AI task failures**.
 
 **Settings → Cleanup → Classify now** classifies the notifications that wait for charging and idle time. **Settings → Learning → Learn now** runs one learning pass right away, and **Learning history** lists every finished pass, also those that changed nothing.
 
